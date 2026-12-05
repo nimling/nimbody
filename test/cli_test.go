@@ -222,6 +222,31 @@ func TestCLISkillTreeGetsAnyFileAndInstallsEverySkill(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestCLISkillTreeInstallHoldsExactlyTheTree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skills := filepath.Join(home, ".claude", "skills")
+	assert.NoError(t, os.MkdirAll(filepath.Join(skills, "other"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(skills, "other", "SKILL.md"), []byte("other"), 0o644))
+	assert.NoError(t, os.MkdirAll(filepath.Join(skills, "demo", "references"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(skills, "demo", "references", "old.md"), []byte("old"), 0o644))
+	assert.NoError(t, os.Symlink(filepath.Join(skills, "other", "SKILL.md"), filepath.Join(skills, "demo", "linked.md")))
+
+	tree := skillTree()
+	delete(tree, "demo/references/commands.md")
+	_, err := cli.InstallSkillTree(tree, false)
+	assert.NoError(t, err)
+
+	_, err = os.Stat(filepath.Join(skills, "demo", "SKILL.md"))
+	assert.NoError(t, err)
+	_, err = os.Stat(filepath.Join(skills, "demo", "references"))
+	assert.True(t, os.IsNotExist(err), "a file the tree does not hold goes, and its emptied folder with it")
+	_, err = os.Lstat(filepath.Join(skills, "demo", "linked.md"))
+	assert.NoError(t, err, "a symlink is never removed")
+	_, err = os.Stat(filepath.Join(skills, "other", "SKILL.md"))
+	assert.NoError(t, err, "another skill in ~/.claude/skills stays")
+}
+
 func TestCLIPluginTreeVersionMovesWithAnySkill(t *testing.T) {
 	plugin := demoPlugin()
 	plugin.Tree = skillTree()

@@ -126,12 +126,15 @@ func (p Plugin) skills(dir string, whole bool) error {
 	}); err != nil {
 		return err
 	}
+	return putSkills(filepath.Join(dir, "skills"), files, whole)
+}
+
+func putSkills(root string, files map[string][]byte, whole bool) error {
 	tops := map[string]bool{}
 	for name := range files {
 		top, _, _ := strings.Cut(name, "/")
 		tops[top] = true
 	}
-	root := filepath.Join(dir, "skills")
 	entries, err := os.ReadDir(root)
 	if err != nil && !os.IsNotExist(err) {
 		return err

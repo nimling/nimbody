@@ -117,29 +117,26 @@ func InstallSkillTree(tree fs.FS, project bool) ([]string, error) {
 		return nil, err
 	}
 	var written []string
+	files := map[string][]byte{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		dir := filepath.Join(root, "skills", entry.Name())
 		err := fs.WalkDir(tree, entry.Name(), func(name string, item fs.DirEntry, err error) error {
 			if err != nil || item.IsDir() {
 				return err
 			}
 			body, err := fs.ReadFile(tree, name)
-			if err != nil {
-				return err
-			}
-			target := filepath.Join(root, "skills", filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(target, body, 0o644)
+			files[name] = body
+			return err
 		})
 		if err != nil {
 			return written, err
 		}
-		written = append(written, dir)
+		written = append(written, filepath.Join(root, "skills", entry.Name()))
+	}
+	if err := putSkills(filepath.Join(root, "skills"), files, false); err != nil {
+		return nil, err
 	}
 	return written, nil
 }
