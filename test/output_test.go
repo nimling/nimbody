@@ -107,9 +107,11 @@ func TestOutputFlagsReachMCPTools(t *testing.T) {
 	tools := cli.Tools(root, "/bin/demo")
 	assert.Len(t, tools, 1)
 	flags := tools[0].InputSchema["properties"].(map[string]any)["flags"].(map[string]any)["properties"].(map[string]any)
-	for _, name := range []string{"json", "raw", "plain", "fields", "sort", "jq", "template", "limit", "cursor"} {
+	for _, name := range []string{"raw", "plain", "fields", "sort", "jq", "template", "limit", "cursor"} {
 		assert.Contains(t, flags, name)
 	}
+	assert.NotContains(t, flags, "json", "a tool already answers in json, so --json changes nothing a call does")
+	assert.NotNil(t, root.PersistentFlags().Lookup("json"), "the terminal keeps --json")
 }
 
 func TestOutputConciseKeepsTheLeadingScalars(t *testing.T) {

@@ -109,23 +109,73 @@ func (p Plugin) Write(dir, executable string) (string, error) {
 			return "", err
 		}
 	}
-	return manifest.Version, p.skills(dir)
+	return manifest.Version, p.skills(dir, true)
 }
 
-func (p Plugin) skills(dir string) error {
+func (p Plugin) skills(dir string, whole bool) error {
+	files := map[string][]byte{}
 	if p.Tree == nil {
-		return writeIn(dir, filepath.Join("skills", p.Name, "SKILL.md"), []byte(p.Skill))
-	}
-	return fs.WalkDir(p.Tree, ".", func(name string, item fs.DirEntry, err error) error {
+		files[p.Name+"/SKILL.md"] = []byte(p.Skill)
+	} else if err := fs.WalkDir(p.Tree, ".", func(name string, item fs.DirEntry, err error) error {
 		if err != nil || item.IsDir() {
 			return err
 		}
 		body, err := fs.ReadFile(p.Tree, name)
-		if err != nil {
+		files[name] = body
+		return err
+	}); err != nil {
+		return err
+	}
+	tops := map[string]bool{}
+	for name := range files {
+		top, _, _ := strings.Cut(name, "/")
+		tops[top] = true
+	}
+	root := filepath.Join(dir, "skills")
+	entries, err := os.ReadDir(root)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, entry := range entries {
+		top := filepath.Join(root, entry.Name())
+		if !tops[entry.Name()] {
+			if whole {
+				if err := os.RemoveAll(top); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		var dirs []string
+		if err := filepath.WalkDir(top, func(path string, item fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if item.IsDir() {
+				dirs = append(dirs, path)
+				return nil
+			}
+			name, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			if _, kept := files[filepath.ToSlash(name)]; kept || !item.Type().IsRegular() {
+				return nil
+			}
+			return os.Remove(path)
+		}); err != nil {
 			return err
 		}
-		return writeIn(dir, filepath.Join("skills", filepath.FromSlash(name)), body)
-	})
+		for at := len(dirs) - 1; at >= 0; at-- {
+			_ = os.Remove(dirs[at])
+		}
+	}
+	for name, body := range files {
+		if err := writeIn(root, filepath.FromSlash(name), body); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeIn(dir, name string, body []byte) error {
@@ -197,49 +247,133 @@ func PluginCommand(p Plugin) *cobra.Command {
 	}
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Say whether the installed plugin matches this binary",
+		Short: "Say whether every install of the plugin, in every host and claude scope, matches this binary",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			want, have, err := p.Drift()
-			if err != nil {
-				return err
-			}
-			if len(p.Hosts) > 0 {
-				installed := p.installed()
-				if have != "" {
-					installed[Claude] = have
-				}
-				if len(installed) == 0 {
-					return Refused("the plugin is installed for no host, this binary carries "+want, "Run '"+p.Name+" plugin install'.")
-				}
-				for _, host := range p.Hosts {
-					version, found := installed[host]
-					if !found {
-						continue
-					}
-					if version != want {
-						return Refused("the plugin installed for "+string(host)+" is "+version+", this binary carries "+want, "Run '"+p.Name+" plugin install --"+string(host)+"'.")
-					}
-					fmt.Fprintln(cmd.OutOrStdout(), "installed "+version+" for "+string(host))
-				}
-				return nil
-			}
-			if want != have {
-				return Refused("the installed plugin is "+orNone(have)+", this binary carries "+want, "Run '"+p.Name+" plugin install'.")
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "installed "+have)
-			return nil
+			return p.status(cmd)
 		},
 	}
 	plugin.AddCommand(install, desktop, status)
 	return plugin
 }
 
-func orNone(version string) string {
-	if version == "" {
-		return "missing"
+func (p Plugin) status(cmd *cobra.Command) error {
+	want, have, err := p.Drift()
+	if err != nil {
+		return err
 	}
-	return version
+	out := cmd.OutOrStdout()
+	hosts := p.Hosts
+	fix := "Run '" + p.Name + " plugin install'."
+	if len(hosts) == 0 {
+		hosts = []Host{Claude}
+	} else {
+		fix = "Run '" + p.Name + " plugin install --claude'."
+	}
+	installed := p.installed()
+	found := 0
+	for _, host := range hosts {
+		if host != Claude {
+			version, ok := installed[host]
+			if !ok {
+				continue
+			}
+			found++
+			if version != want {
+				return Refused("the plugin installed for "+string(host)+" is "+version+", this binary carries "+want, "Run '"+p.Name+" plugin install --"+string(host)+"'.")
+			}
+			fmt.Fprintln(out, "installed "+version+" for "+string(host))
+			continue
+		}
+		if _, err := exec.LookPath("claude"); err != nil {
+			if len(p.Hosts) > 0 {
+				continue
+			}
+			return Refused("the claude cli is not on the path, so the claude installs cannot be read", "Install Claude Code, then run '"+p.Name+" plugin status' again.")
+		}
+		if have != "" && have != want {
+			return Refused("the plugin folder holds "+have+", this binary carries "+want, fix)
+		}
+		installs, err := p.claudeInstalls(cmd)
+		if err != nil {
+			return err
+		}
+		var behind []string
+		for _, install := range installs {
+			found++
+			line := "installed " + install.Version + " for claude in " + install.where()
+			if install.gone() {
+				fmt.Fprintln(out, line+", the folder is gone")
+				continue
+			}
+			fmt.Fprintln(out, line)
+			if install.Version != want {
+				behind = append(behind, install.where()+" at "+install.Version)
+			}
+		}
+		if len(behind) > 0 {
+			return Refused("the claude plugin is behind in "+strings.Join(behind, "; ")+", this binary carries "+want, fix)
+		}
+	}
+	if found == 0 {
+		return Refused("the plugin is installed for no host, this binary carries "+want, "Run '"+p.Name+" plugin install'.")
+	}
+	return nil
+}
+
+type claudeInstall struct {
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Scope       string `json:"scope"`
+	ProjectPath string `json:"projectPath"`
+}
+
+func (c claudeInstall) at(scope, project string) bool {
+	if c.Scope != scope {
+		return false
+	}
+	if c.ProjectPath == project {
+		return true
+	}
+	have, err := filepath.EvalSymlinks(c.ProjectPath)
+	if err != nil {
+		return false
+	}
+	here, err := filepath.EvalSymlinks(project)
+	return err == nil && have == here
+}
+
+func (c claudeInstall) where() string {
+	if c.ProjectPath == "" {
+		return "the " + c.Scope + " scope"
+	}
+	return "the " + c.Scope + " scope of " + c.ProjectPath
+}
+
+func (c claudeInstall) gone() bool {
+	if c.ProjectPath == "" {
+		return false
+	}
+	_, err := os.Stat(c.ProjectPath)
+	return os.IsNotExist(err)
+}
+
+func (p Plugin) claudeInstalls(cmd *cobra.Command) ([]claudeInstall, error) {
+	listed, err := exec.CommandContext(cmd.Context(), "claude", "plugin", "list", "--json").Output()
+	if err != nil {
+		return nil, errors.New("claude plugin list --json failed: " + err.Error())
+	}
+	var all []claudeInstall
+	if err := json.Unmarshal(listed, &all); err != nil {
+		return nil, errors.New("claude plugin list --json answered no list: " + err.Error())
+	}
+	var mine []claudeInstall
+	for _, install := range all {
+		if install.ID == p.id() {
+			mine = append(mine, install)
+		}
+	}
+	return mine, nil
 }
 
 func (p Plugin) Drift() (string, string, error) {
@@ -294,31 +428,53 @@ func (p Plugin) install(cmd *cobra.Command, project bool) error {
 			step = []string{"plugin", "marketplace", "update", p.Name}
 		}
 	}
-	if err := p.run(cmd, "claude", step...); err != nil {
+	if err := p.run(cmd, "", "claude", step...); err != nil {
 		return err
 	}
-	var plugins []struct {
-		ID    string `json:"id"`
-		Scope string `json:"scope"`
+	installs, err := p.claudeInstalls(cmd)
+	if err != nil {
+		return err
 	}
-	if installed, err := exec.CommandContext(cmd.Context(), "claude", "plugin", "list", "--json").Output(); err == nil {
-		_ = json.Unmarshal(installed, &plugins)
+	here := ""
+	if project {
+		if here, err = os.Getwd(); err != nil {
+			return err
+		}
 	}
 	step = []string{"plugin", "install", p.id(), "--scope", scope}
-	for _, plugin := range plugins {
-		if plugin.ID == p.id() && plugin.Scope == scope {
+	for _, install := range installs {
+		if install.at(scope, here) {
 			step = []string{"plugin", "update", p.id(), "--scope", scope}
 		}
 	}
-	if err := p.run(cmd, "claude", step...); err != nil {
+	if err := p.run(cmd, "", "claude", step...); err != nil {
+		return err
+	}
+	var failed []error
+	for _, install := range installs {
+		if install.at(scope, here) {
+			continue
+		}
+		if install.gone() {
+			fmt.Fprintln(stderr, "skipped "+install.where()+", the folder is gone")
+			continue
+		}
+		if err := p.run(cmd, install.ProjectPath, "claude", "plugin", "update", p.id(), "--scope", install.Scope); err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		fmt.Fprintln(stderr, "updated "+install.where()+" to "+version)
+	}
+	if err := errors.Join(failed...); err != nil {
 		return err
 	}
 	fmt.Fprintln(stderr, "installed "+p.id()+" "+version+", restart claude to load it")
 	return nil
 }
 
-func (p Plugin) run(cmd *cobra.Command, name string, args ...string) error {
+func (p Plugin) run(cmd *cobra.Command, dir, name string, args ...string) error {
 	run := exec.CommandContext(cmd.Context(), name, args...)
+	run.Dir = dir
 	run.Stdout = cmd.ErrOrStderr()
 	run.Stderr = cmd.ErrOrStderr()
 	if err := run.Run(); err != nil {
@@ -400,7 +556,7 @@ func (p Plugin) installOn(cmd *cobra.Command, host Host, project bool) error {
 	switch host {
 	case Codex, ChatGPT:
 		dir := filepath.Join(home, ".agents")
-		if err := p.skills(dir); err != nil {
+		if err := p.skills(dir, false); err != nil {
 			return err
 		}
 		fmt.Fprintln(stderr, "wrote the skills under "+filepath.Join(dir, "skills"))
@@ -426,17 +582,17 @@ func (p Plugin) installOn(cmd *cobra.Command, host Host, project bool) error {
 		if err := writeIn(dir, "gemini-extension.json", append(body, '\n')); err != nil {
 			return err
 		}
-		if err := p.skills(dir); err != nil {
+		if err := p.skills(dir, true); err != nil {
 			return err
 		}
 		fmt.Fprintln(stderr, "wrote "+dir)
 		_ = exec.CommandContext(cmd.Context(), "gemini", "extensions", "uninstall", p.Name).Run()
-		if err := p.run(cmd, "gemini", "extensions", "install", dir, "--consent"); err != nil {
+		if err := p.run(cmd, "", "gemini", "extensions", "install", dir, "--consent"); err != nil {
 			return err
 		}
 	case OpenCode:
 		dir := filepath.Join(home, ".config", "opencode")
-		if err := p.skills(dir); err != nil {
+		if err := p.skills(dir, false); err != nil {
 			return err
 		}
 		fmt.Fprintln(stderr, "wrote the skills under "+filepath.Join(dir, "skills"))
@@ -459,7 +615,7 @@ func (p Plugin) installOn(cmd *cobra.Command, host Host, project bool) error {
 		fmt.Fprintln(stderr, "wrote mcpServers."+p.Name+" in "+path)
 	case Antigravity:
 		dir := filepath.Join(home, ".gemini", "config")
-		if err := p.skills(dir); err != nil {
+		if err := p.skills(dir, false); err != nil {
 			return err
 		}
 		fmt.Fprintln(stderr, "wrote the skills under "+filepath.Join(dir, "skills"))

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,7 +96,7 @@ func Tools(root *cobra.Command, executable string) []mcp.Tool {
 		var flags []mcp.Flag
 		names := map[string]bool{}
 		add := func(flag *pflag.Flag) {
-			if flag.Hidden || flag.Name == "help" || flag.Name == "version" || flag.Name == FlagStream || secrets[flag.Name] || len(flag.Annotations[AnnotationSecret]) > 0 {
+			if flag.Hidden || flag.Name == "help" || flag.Name == "version" || flag.Name == FlagStream || secrets[flag.Name] || len(flag.Annotations[AnnotationSecret]) > 0 || slices.Contains(flag.Annotations[AnnotationMCP], AccessNone) {
 				return
 			}
 			required := len(flag.Annotations[cobra.BashCompOneRequiredFlag]) > 0 && flag.Annotations[cobra.BashCompOneRequiredFlag][0] == "true"
@@ -111,6 +112,8 @@ func Tools(root *cobra.Command, executable string) []mcp.Tool {
 		tool := mcp.Command(executable, path, description, flags)
 		if typed {
 			tool.InputSchema = mcp.GetInputSchema(flags)
+		} else if takesNone(cmd) {
+			delete(tool.InputSchema["properties"].(map[string]any), "args")
 		}
 		if schema := cmd.Annotations[AnnotationMCPOutput]; schema != "" {
 			_ = json.Unmarshal([]byte(schema), &tool.OutputSchema)
@@ -141,6 +144,22 @@ func secretFlags(root *cobra.Command) map[string]bool {
 		}
 	}
 	return secrets
+}
+
+func takesNone(cmd *cobra.Command) bool {
+	if len(positionals(cmd, map[string]bool{})) > 0 {
+		return false
+	}
+	probe := "x"
+	if len(cmd.ValidArgs) > 0 {
+		probe, _, _ = strings.Cut(cmd.ValidArgs[0], "\t")
+	}
+	for count := 1; count <= 3; count++ {
+		if cmd.ValidateArgs(slices.Repeat([]string{probe}, count)) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func positionals(cmd *cobra.Command, taken map[string]bool) []mcp.Flag {

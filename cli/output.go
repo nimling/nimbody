@@ -61,6 +61,7 @@ func (o *Output) flags(root *cobra.Command, formula bool) {
 		flags.Var(&entries{values: &o.Query}, "query", "query parameter for the server's own filters as key=value, repeatable")
 	}
 	flags.BoolVar(&o.JSON, "json", false, "print the data as json instead of a table")
+	_ = flags.SetAnnotation("json", AnnotationMCP, []string{AccessNone})
 	flags.BoolVar(&o.Raw, "raw", false, "print the whole response envelope")
 	flags.BoolVar(&o.Plain, "plain", false, "print tab separated lines")
 	flags.StringSliceVar(&o.Fields, "fields", nil, "columns to keep, in order, dotted for nested keys: id,name,owner.email")

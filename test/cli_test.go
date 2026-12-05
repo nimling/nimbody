@@ -238,6 +238,149 @@ func TestCLIPluginTreeVersionMovesWithAnySkill(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
+func TestCLIPluginSkillsHoldExactlyTheTree(t *testing.T) {
+	plugin := demoPlugin()
+	plugin.Tree = skillTree()
+	dir := t.TempDir()
+	_, err := plugin.Write(dir, "/bin/demo")
+	assert.NoError(t, err)
+
+	smaller := skillTree()
+	delete(smaller, "demo/references/commands.md")
+	delete(smaller, "demo-pr/SKILL.md")
+	plugin.Tree = smaller
+	_, err = plugin.Write(dir, "/bin/demo")
+	assert.NoError(t, err)
+
+	_, err = os.Stat(filepath.Join(dir, "skills", "demo", "SKILL.md"))
+	assert.NoError(t, err)
+	_, err = os.Stat(filepath.Join(dir, "skills", "demo", "references"))
+	assert.True(t, os.IsNotExist(err), "a reference the tree dropped goes, and its emptied folder with it")
+	_, err = os.Stat(filepath.Join(dir, "skills", "demo-pr"))
+	assert.True(t, os.IsNotExist(err), "a skill the tree dropped goes from the plugin's own folder")
+}
+
+func TestCLIPluginHostSkillsKeepEveryOtherSkill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	skills := filepath.Join(home, ".agents", "skills")
+	assert.NoError(t, os.MkdirAll(filepath.Join(skills, "other"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(skills, "other", "SKILL.md"), []byte("other"), 0o644))
+	assert.NoError(t, os.MkdirAll(filepath.Join(skills, "demo"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(skills, "demo", "old.md"), []byte("old"), 0o644))
+
+	plugin := demoPlugin()
+	plugin.Tree = skillTree()
+	plugin.Hosts = []cli.Host{cli.Codex}
+	root := &cobra.Command{Use: "demo"}
+	root.AddCommand(cli.PluginCommand(plugin))
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"plugin", "install", "--codex"})
+	assert.NoError(t, root.Execute())
+
+	_, err := os.Stat(filepath.Join(skills, "other", "SKILL.md"))
+	assert.NoError(t, err, "a skill of another tool in a shared folder stays")
+	_, err = os.Stat(filepath.Join(skills, "demo", "old.md"))
+	assert.True(t, os.IsNotExist(err), "a file the tree does not hold goes from the tree's own skill")
+	_, err = os.Stat(filepath.Join(skills, "demo", "references", "commands.md"))
+	assert.NoError(t, err)
+}
+
+func fakeClaude(t *testing.T, installs string) (string, string) {
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "claude.log")
+	list := filepath.Join(t.TempDir(), "list.json")
+	assert.NoError(t, os.WriteFile(list, []byte(installs), 0o644))
+	script := "#!/bin/sh\necho \"$(pwd -P) $*\" >> \"" + log + "\"\ncase \"$*\" in\n\"plugin list --json\") cat \"" + list + "\" ;;\n\"plugin marketplace list --json\") echo '[]' ;;\nesac\n"
+	assert.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log, list
+}
+
+func TestCLIPluginInstallUpdatesEveryClaudeScope(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	gone := filepath.Join(t.TempDir(), "gone")
+	log, _ := fakeClaude(t, `[
+		{"id":"demo@demo","version":"v1.0.0-old","scope":"user"},
+		{"id":"demo@demo","version":"v1.0.0-old","scope":"local","projectPath":"`+project+`"},
+		{"id":"demo@demo","version":"v1.0.0-old","scope":"local","projectPath":"`+gone+`"},
+		{"id":"other@other","version":"v9","scope":"local","projectPath":"`+project+`"}
+	]`)
+	root := &cobra.Command{Use: "demo"}
+	root.AddCommand(cli.PluginCommand(demoPlugin()))
+	var stderr bytes.Buffer
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"plugin", "install"})
+	assert.NoError(t, root.Execute())
+
+	calls, _ := os.ReadFile(log)
+	assert.Contains(t, string(calls), " plugin update demo@demo --scope user\n", "the user scope is updated in place")
+	assert.Contains(t, string(calls), project+" plugin update demo@demo --scope local\n", "a local install is updated from its own project folder")
+	assert.NotContains(t, string(calls), gone, "a project folder that is gone is skipped")
+	assert.NotContains(t, string(calls), "other@other")
+	assert.Contains(t, stderr.String(), "skipped the local scope of "+gone+", the folder is gone")
+}
+
+func TestCLIPluginStatusRefusesAClaudeScopeBehind(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	executable, err := cli.Executable()
+	assert.NoError(t, err)
+	want := demoPlugin().Manifest(executable).Version
+	project := t.TempDir()
+	_, list := fakeClaude(t, `[
+		{"id":"demo@demo","version":"`+want+`","scope":"user"},
+		{"id":"demo@demo","version":"v1.0.0-old","scope":"local","projectPath":"`+project+`"}
+	]`)
+	status := func() (string, error) {
+		root := &cobra.Command{Use: "demo"}
+		root.AddCommand(cli.PluginCommand(demoPlugin()))
+		var stdout bytes.Buffer
+		root.SetOut(&stdout)
+		root.SetErr(&bytes.Buffer{})
+		root.SetArgs([]string{"plugin", "status"})
+		err := root.Execute()
+		return stdout.String(), err
+	}
+
+	out, err := status()
+	assert.Equal(t, cli.ExitRefused, cli.ExitCode(err))
+	assert.Contains(t, err.Error(), "the local scope of "+project+" at v1.0.0-old")
+	assert.Contains(t, out, "installed "+want+" for claude in the user scope\n")
+	assert.Contains(t, out, "installed v1.0.0-old for claude in the local scope of "+project+"\n")
+
+	assert.NoError(t, os.WriteFile(list, []byte(`[{"id":"demo@demo","version":"`+want+`","scope":"user"},{"id":"demo@demo","version":"`+want+`","scope":"local","projectPath":"`+project+`"}]`), 0o644))
+	_, err = status()
+	assert.NoError(t, err)
+
+	assert.NoError(t, os.WriteFile(list, []byte(`[]`), 0o644))
+	_, err = status()
+	assert.Equal(t, cli.ExitRefused, cli.ExitCode(err), "installed in no scope is refused")
+}
+
+func TestCLIToolsDropArgsFromACommandThatTakesNone(t *testing.T) {
+	root := &cobra.Command{Use: "demo"}
+	run := func(cmd *cobra.Command, args []string) error { return nil }
+	root.AddCommand(
+		&cobra.Command{Use: "status", RunE: run, Args: cobra.NoArgs},
+		&cobra.Command{Use: "open", RunE: run, Args: cobra.ExactArgs(2)},
+		&cobra.Command{Use: "pick", RunE: run, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), ValidArgs: []string{"one\tthe first"}},
+		&cobra.Command{Use: "get <id>", RunE: run, Args: cobra.NoArgs},
+		&cobra.Command{Use: "free", RunE: run},
+	)
+	byName := map[string]map[string]any{}
+	for _, tool := range cli.Tools(root, "/bin/demo") {
+		byName[tool.Name] = tool.InputSchema["properties"].(map[string]any)
+	}
+	assert.NotContains(t, byName["status"], "args")
+	assert.Contains(t, byName["status"], "flags")
+	for _, name := range []string{"open", "pick", "get", "free"} {
+		assert.Contains(t, byName[name], "args", name)
+	}
+}
+
 func TestCLIFormatIsJSONWhenAnMCPToolRunsTheCli(t *testing.T) {
 	t.Setenv("NIMBODY_MCP", "1")
 	assert.Equal(t, cli.FormatJSON, cli.FormatFor(&bytes.Buffer{}, false), "a tool result keeps every field, nested ones included")
