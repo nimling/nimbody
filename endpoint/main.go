@@ -13,8 +13,8 @@ import (
 
 const (
 	APIPath    = "/api"
-	StatusPath = "/status"
-	HealthPath = "/status/health"
+	StatusPath = APIPath + "/status"
+	HealthPath = StatusPath + "/health"
 )
 
 type Set struct {

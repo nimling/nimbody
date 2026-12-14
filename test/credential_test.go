@@ -169,14 +169,14 @@ func newAuthService(t *testing.T, mcp bool) *authService {
 		time.Sleep(50 * time.Millisecond)
 		write(w, map[string]any{"access_token": "exchanged", "token_type": "Bearer", "expires_in": 3600})
 	})
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		endpoints := []string{"/api", "/status"}
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		endpoints := []string{"/api", "/api/status"}
 		if service.mcp {
 			endpoints = append(endpoints, "/mcp")
 		}
 		write(w, map[string]any{"data": map[string]any{"service": "demo", "version": "v9.9.9", "endpoints": endpoints}, "request_id": "r"})
 	})
-	mux.HandleFunc("/status/health", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/status/health", func(w http.ResponseWriter, r *http.Request) {
 		write(w, map[string]any{"data": map[string]any{"healthy": true}, "request_id": "r"})
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

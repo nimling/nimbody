@@ -33,8 +33,8 @@ const (
 	KeyClientSecret = "client_secret"
 	KeyToken        = "token"
 
-	PathStatus = "/status"
-	PathHealth = "/status/health"
+	PathStatus = "/api/status"
+	PathHealth = "/api/status/health"
 	PathState  = "/api/state"
 
 	FlagStream  = "stream"

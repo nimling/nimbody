@@ -1133,12 +1133,12 @@ func TestStateUnderAPIRunsTheServiceChain(t *testing.T) {
 	for _, gone := range []string{"/state", "/state/export", "/state/import"} {
 		assert.Equal(t, http.StatusNotFound, send(http.MethodGet, gone, "", "state", nil).Code, gone)
 	}
-	status := send(http.MethodGet, "/status", "", "", nil)
+	status := send(http.MethodGet, "/api/status", "", "", nil)
 	var listed struct {
 		Data endpoint.Status `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(status.Body.Bytes(), &listed))
-	assert.Equal(t, []string{"/api", "/status", "/api/state", "/mcp"}, listed.Data.Endpoints)
+	assert.Equal(t, []string{"/api", "/api/status", "/api/state", "/mcp"}, listed.Data.Endpoints)
 
 	tool := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"state","arguments":{}}}`)
 	assert.Equal(t, true, result(t, send(http.MethodPost, "/mcp", echo.MIMEApplicationJSON, "", tool))["isError"], "the tool runs the same chain")
