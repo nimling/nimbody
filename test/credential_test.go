@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -281,6 +282,47 @@ func TestLoginLoopbackTakesTheCodeBack(t *testing.T) {
 	require.NoError(t, root.Execute(), stderr.String())
 	_, err := settings.GetCredential(service.server.URL, "")
 	assert.NoError(t, err)
+}
+
+func TestLoginLoopbackAnswersTheCliLoginPage(t *testing.T) {
+	for name, want := range map[string]struct {
+		source string
+		body   string
+		warned bool
+	}{
+		"own":    {source: `<h1>{{.Product}} {{.Name}}: {{.Title}}</h1>`, body: "<h1>Quill demo: Signed in</h1>"},
+		"broken": {source: `<h1>{{.Title</h1>`, body: `<span class="brand-name">Quill</span>`, warned: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := newAuthService(t, false)
+			settings := credentialSettings(t, nil)
+			previous := cli.OpenBrowser
+			t.Cleanup(func() { cli.OpenBrowser = previous })
+			bodies := make(chan string, 1)
+			cli.OpenBrowser = func(target string) error {
+				login, _ := url.Parse(target)
+				redirect := login.Query().Get("cli_redirect") + "?code=abc&state=" + url.QueryEscape(login.Query().Get("cli_state"))
+				go func() {
+					res, err := http.Get(redirect)
+					if err != nil {
+						bodies <- err.Error()
+						return
+					}
+					defer res.Body.Close()
+					raw, _ := io.ReadAll(res.Body)
+					bodies <- string(raw)
+				}()
+				return nil
+			}
+			root, _, stderr := clientTree(settings, &cli.Client{Product: "Quill", LoginPath: "/api/auth/login", LoginPage: want.source, TokenPath: "/api/auth/cli/token", RevokePath: "/api/auth/cli/revoke", IdentityPath: "/api/me", AppHeader: "X-App-Slug", Settings: settings})
+			root.SetArgs([]string{"login"})
+			require.NoError(t, root.Execute(), stderr.String())
+			assert.Contains(t, <-bodies, want.body)
+			assert.Equal(t, want.warned, strings.Contains(stderr.String(), "the login page of demo did not render, the built in page answered: "))
+			_, err := settings.GetCredential(service.server.URL, "")
+			assert.NoError(t, err)
+		})
+	}
 }
 
 func TestClientTokenFromTheEnvironmentForCI(t *testing.T) {
