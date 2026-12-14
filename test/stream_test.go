@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/stream"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/stream"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -79,7 +79,7 @@ func TestLoginPageEscapesAndMarksFailure(t *testing.T) {
 
 func frameServer(middleware ...echo.MiddlewareFunc) *echo.Echo {
 	e := echo.New()
-	e.POST("/big", func(ctx echo.Context) error {
+	e.POST("/big", func(ctx *echo.Context) error {
 		return respond.JSON(ctx, http.StatusOK, strings.Repeat("x", respond.FrameLimit+1), 1)
 	}, middleware...)
 	return e

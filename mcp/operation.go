@@ -5,7 +5,6 @@ import (
 	"encoding"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/shape"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/shape"
 )
 
 const (
@@ -80,7 +79,7 @@ type Operation struct {
 	InputSchema  map[string]any
 	OutputSchema map[string]any
 	Route        echo.HandlerFunc
-	call         func(ctx echo.Context, arguments json.RawMessage) (structured, int, error)
+	call         func(ctx *echo.Context, arguments json.RawMessage) (structured, int, error)
 }
 
 type List[T any] struct {
@@ -125,7 +124,7 @@ func counted(out any) (any, int) {
 }
 
 type bounder interface {
-	Bound(ctx echo.Context, target any) error
+	Bound(ctx *echo.Context, target any) error
 }
 
 var (
@@ -138,7 +137,7 @@ var (
 	reserved      = []string{"limit", "page", "order", "column", "cursor"}
 )
 
-func Define[In any, Out any](spec Spec, service func(ctx echo.Context, in In) (Out, error)) Operation {
+func Define[In any, Out any](spec Spec, service func(ctx *echo.Context, in In) (Out, error)) Operation {
 	status := spec.Status
 	switch {
 	case status != 0:
@@ -147,7 +146,7 @@ func Define[In any, Out any](spec Spec, service func(ctx echo.Context, in In) (O
 	default:
 		status = http.StatusOK
 	}
-	run := func(ctx echo.Context, in In) (structured, int, int, error) {
+	run := func(ctx *echo.Context, in In) (structured, int, int, error) {
 		out, err := service(ctx, in)
 		if err != nil {
 			return structured{}, 0, 0, err
@@ -190,7 +189,7 @@ func Define[In any, Out any](spec Spec, service func(ctx echo.Context, in In) (O
 		Inputs:       inputs,
 		InputSchema:  inputSchema(inputs, reflect.TypeFor[In]()),
 		OutputSchema: GetOutputSchema(reflect.TypeFor[Out]()),
-		Route: func(ctx echo.Context) error {
+		Route: func(ctx *echo.Context) error {
 			var in In
 			if err := bind(ctx, &in, inputs, limit); err != nil {
 				return refuse(ctx, spec.Name, invalid(spec, err))
@@ -212,7 +211,7 @@ func Define[In any, Out any](spec Spec, service func(ctx echo.Context, in In) (O
 			}
 			return respond.JSON(ctx, chosen, value.Data, count)
 		},
-		call: func(ctx echo.Context, arguments json.RawMessage) (structured, int, error) {
+		call: func(ctx *echo.Context, arguments json.RawMessage) (structured, int, error) {
 			var in In
 			if len(arguments) > 0 {
 				if err := json.Unmarshal(arguments, &in); err != nil {
@@ -239,9 +238,12 @@ func Forward(spec Spec, inputs []Input) Operation {
 		Spec:        spec,
 		Inputs:      inputs,
 		InputSchema: inputSchema(inputs, reflect.TypeFor[struct{}]()),
-		call: func(ctx echo.Context, arguments json.RawMessage) (structured, int, error) {
-			recorder, captured := ctx.Response().Writer.(*capture)
-			if !captured {
+		call: func(ctx *echo.Context, arguments json.RawMessage) (structured, int, error) {
+			var recorder *capture
+			if res, err := echo.UnwrapResponse(ctx.Response()); err == nil {
+				recorder, _ = res.ResponseWriter.(*capture)
+			}
+			if recorder == nil {
 				recorder = &capture{header: http.Header{}}
 			}
 			ctx.Echo().ServeHTTP(recorder, ctx.Request())
@@ -301,7 +303,7 @@ func named(inputs []Input, name string) bool {
 	return false
 }
 
-func answerBlob(ctx echo.Context, status int, blob Blob) error {
+func answerBlob(ctx *echo.Context, status int, blob Blob) error {
 	header := ctx.Response().Header()
 	if blob.ETag != "" {
 		header.Set("ETag", blob.ETag)
@@ -312,7 +314,7 @@ func answerBlob(ctx echo.Context, status int, blob Blob) error {
 	if blob.ETag != "" && ctx.Request().Header.Get("If-None-Match") == blob.ETag {
 		return ctx.NoContent(http.StatusNotModified)
 	}
-	if ctx.Response().Committed {
+	if res, err := echo.UnwrapResponse(ctx.Response()); err == nil && res.Committed {
 		return respond.JSON(ctx, status, blob, 1)
 	}
 	header.Set(echo.HeaderContentLength, strconv.Itoa(len(blob.Content)))
@@ -357,7 +359,7 @@ func uploaded(in any, inputs []Input, limit int64) error {
 	return nil
 }
 
-func bindForm(ctx echo.Context, in any, inputs []Input, limit int64) error {
+func bindForm(ctx *echo.Context, in any, inputs []Input, limit int64) error {
 	req := ctx.Request()
 	if err := req.ParseMultipartForm(limit); err != nil {
 		return err
@@ -451,7 +453,7 @@ func invalid(spec Spec, err error) error {
 	return echo.NewHTTPError(http.StatusBadRequest, message(err))
 }
 
-func refuse(ctx echo.Context, name string, err error) error {
+func refuse(ctx *echo.Context, name string, err error) error {
 	var rejection *respond.Rejection
 	var rejected *echo.HTTPError
 	switch {
@@ -466,8 +468,7 @@ func refuse(ctx echo.Context, name string, err error) error {
 	return respond.ErrorInternal(ctx)
 }
 
-func bind(ctx echo.Context, in any, inputs []Input, limit int64) error {
-	binder := &echo.DefaultBinder{}
+func bind(ctx *echo.Context, in any, inputs []Input, limit int64) error {
 	_, raw := undecoded(inputs)
 	body, bound := in.(bounder)
 	switch {
@@ -481,28 +482,28 @@ func bind(ctx echo.Context, in any, inputs []Input, limit int64) error {
 			return err
 		}
 	default:
-		if err := binder.BindBody(ctx, in); err != nil {
+		if err := echo.BindBody(ctx, in); err != nil {
 			return err
 		}
 	}
 	switch ctx.Request().Method {
 	case http.MethodGet, http.MethodDelete, http.MethodHead:
-		if err := binder.BindQueryParams(ctx, in); err != nil {
+		if err := echo.BindQueryParams(ctx, in); err != nil {
 			return err
 		}
 	default:
 		if declares(inputs, InQuery) {
-			if err := binder.BindQueryParams(ctx, in); err != nil {
+			if err := echo.BindQueryParams(ctx, in); err != nil {
 				return err
 			}
 		}
 	}
 	if declares(inputs, InHeader) {
-		if err := binder.BindHeaders(ctx, in); err != nil {
+		if err := echo.BindHeaders(ctx, in); err != nil {
 			return err
 		}
 	}
-	if err := binder.BindPathParams(ctx, in); err != nil {
+	if err := echo.BindPathValues(ctx, in); err != nil {
 		return err
 	}
 	value := reflect.ValueOf(in).Elem()
@@ -563,7 +564,7 @@ func undecoded(inputs []Input) (Input, bool) {
 	return Input{}, false
 }
 
-func recorded(ctx echo.Context, in any, inputs []Input, arguments json.RawMessage) error {
+func recorded(ctx *echo.Context, in any, inputs []Input, arguments json.RawMessage) error {
 	body, bound := in.(bounder)
 	if !bound {
 		return nil
@@ -636,10 +637,7 @@ func taken(key string, inputs []Input) bool {
 func message(err error) string {
 	var rejected *echo.HTTPError
 	if errors.As(err, &rejected) {
-		if text, ok := rejected.Message.(string); ok {
-			return text
-		}
-		return fmt.Sprint(rejected.Message)
+		return rejected.Message
 	}
 	return err.Error()
 }

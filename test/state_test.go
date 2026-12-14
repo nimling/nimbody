@@ -16,13 +16,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/endpoint"
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/state"
-	"github.com/nimling/nimbody/stream"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/endpoint"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/state"
+	"github.com/nimling/nimbody/v2/stream"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -243,7 +243,7 @@ func stateGroups(m *memory, extra ...state.Definition) []state.Definition {
 
 func stateService(m *memory, extra ...state.Definition) (*echo.Echo, []mcp.Operation) {
 	access := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get(echo.HeaderAuthorization) != "Bearer owner" {
 				return respond.Error(ctx, http.StatusForbidden, "the caller owns no root organization")
 			}
@@ -254,7 +254,7 @@ func stateService(m *memory, extra ...state.Definition) (*echo.Echo, []mcp.Opera
 		Service: "demo",
 		Version: "v1.2.3",
 		Keys:    m,
-		Names: func(ctx echo.Context) (map[string]any, error) {
+		Names: func(ctx *echo.Context) (map[string]any, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.named++
@@ -263,14 +263,14 @@ func stateService(m *memory, extra ...state.Definition) (*echo.Echo, []mcp.Opera
 		Transaction: func(ctx context.Context, run func(ctx context.Context) error) error {
 			return run(ctx)
 		},
-		PostAsset: func(ctx echo.Context, name string, body []byte) (string, error) {
+		PostAsset: func(ctx *echo.Context, name string, body []byte) (string, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			id := fmt.Sprintf("asset-%d", len(m.assets)+1)
 			m.assets[id] = body
 			return id, nil
 		},
-		GetAsset: func(ctx echo.Context, assetID string) ([]byte, error) {
+		GetAsset: func(ctx *echo.Context, assetID string) ([]byte, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			body, ok := m.assets[assetID]
@@ -1036,7 +1036,7 @@ func TestStateCommandStagesALargeFile(t *testing.T) {
 func TestStateHeadersReachTheAccessOverTheRelay(t *testing.T) {
 	m := seeded()
 	session := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get("SAuth-App-Slug") == "" {
 				return ctx.NoContent(http.StatusUnauthorized)
 			}
@@ -1087,7 +1087,7 @@ func TestStateHeadersReachTheAccessOverTheRelay(t *testing.T) {
 func TestStateUnderAPIRunsTheServiceChain(t *testing.T) {
 	m := seeded()
 	claims := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get("X-Claim") != "state" {
 				return respond.Error(ctx, http.StatusForbidden, "the caller holds no state claim")
 			}

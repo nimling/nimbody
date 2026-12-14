@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 func (s *service) targets(in []Target) ([]Target, error) {

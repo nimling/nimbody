@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 const (
@@ -83,7 +83,7 @@ type commitInput struct {
 	ImportRequest
 }
 
-func (s *service) openImportSession(ctx echo.Context, in struct{}) (Session, error) {
+func (s *service) openImportSession(ctx *echo.Context, in struct{}) (Session, error) {
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
 		return Session{}, err
@@ -97,7 +97,7 @@ func (s *service) openImportSession(ctx echo.Context, in struct{}) (Session, err
 	return s.sessions.summary(id, item), nil
 }
 
-func (s *service) putImportSessionPart(ctx echo.Context, in partInput) (Part, error) {
+func (s *service) putImportSessionPart(ctx *echo.Context, in partInput) (Part, error) {
 	item, err := s.sessions.get(in.ID)
 	if err != nil {
 		return Part{}, err
@@ -132,7 +132,7 @@ func (s *service) putImportSessionPart(ctx echo.Context, in partInput) (Part, er
 	return Part{Session: in.ID, Part: number, Lines: lines, Bytes: len(body)}, nil
 }
 
-func (s *service) commitImportSession(ctx echo.Context, in commitInput) (ImportResponse, error) {
+func (s *service) commitImportSession(ctx *echo.Context, in commitInput) (ImportResponse, error) {
 	item, err := s.sessions.get(in.ID)
 	if err != nil {
 		return ImportResponse{}, err
@@ -170,7 +170,7 @@ func (s *service) commitImportSession(ctx echo.Context, in commitInput) (ImportR
 	return out, nil
 }
 
-func (s *service) deleteImportSession(ctx echo.Context, in sessionInput) (Session, error) {
+func (s *service) deleteImportSession(ctx *echo.Context, in sessionInput) (Session, error) {
 	item, err := s.sessions.get(in.ID)
 	if err != nil {
 		return Session{}, err

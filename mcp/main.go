@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/shape"
-	"github.com/nimling/nimbody/stream"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/shape"
+	"github.com/nimling/nimbody/v2/stream"
 )
 
 //go:embed page.html

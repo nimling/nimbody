@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/respond"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/respond"
 	"github.com/stretchr/testify/assert"
 )
 
-func respondContext(target string) (echo.Context, *httptest.ResponseRecorder) {
+func respondContext(target string) (*echo.Context, *httptest.ResponseRecorder) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	rec := httptest.NewRecorder()
@@ -48,7 +48,7 @@ func TestErrorEnvelope(t *testing.T) {
 
 func TestRequestIDMiddlewareSetsID(t *testing.T) {
 	ctx, _ := respondContext("/")
-	handler := respond.RequestIDMiddleware()(func(c echo.Context) error {
+	handler := respond.RequestIDMiddleware()(func(c *echo.Context) error {
 		assert.NotNil(t, c.Get("request_id"))
 		return nil
 	})

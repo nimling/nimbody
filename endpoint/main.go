@@ -5,10 +5,10 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/state"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/state"
 )
 
 const (
@@ -77,10 +77,10 @@ func Mount(e *echo.Echo, set Set) error {
 		status.Endpoints = append(status.Endpoints, mcp.MountPath)
 	}
 
-	e.GET(StatusPath, func(ctx echo.Context) error {
+	e.GET(StatusPath, func(ctx *echo.Context) error {
 		return respond.JSON(ctx, http.StatusOK, status, 1)
 	})
-	e.GET(HealthPath, func(ctx echo.Context) error {
+	e.GET(HealthPath, func(ctx *echo.Context) error {
 		if set.Health != nil {
 			if err := set.Health(ctx.Request().Context()); err != nil {
 				ctx.Logger().Error("health: " + err.Error())

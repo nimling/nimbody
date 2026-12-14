@@ -10,8 +10,8 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6/tf6server"
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/state"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/state"
 	"github.com/spf13/cobra"
 )
 

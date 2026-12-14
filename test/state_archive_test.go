@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/state"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

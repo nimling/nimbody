@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nimling/nimbody/respond"
+	"github.com/nimling/nimbody/v2/respond"
 )
 
 const EnvMCP = "NIMBODY_MCP"

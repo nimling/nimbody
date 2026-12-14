@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nimling/nimbody/shape"
-	"github.com/nimling/nimbody/stream"
+	"github.com/nimling/nimbody/v2/shape"
+	"github.com/nimling/nimbody/v2/stream"
 	"github.com/spf13/cobra"
 )
 

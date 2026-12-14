@@ -9,7 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-	"github.com/nimling/nimbody/state"
+	"github.com/nimling/nimbody/v2/state"
 )
 
 const KeyAttribute = "key"
