@@ -5,12 +5,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/query"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/query"
 	"github.com/stretchr/testify/assert"
 )
 
-func queryContext(target string) echo.Context {
+func queryContext(target string) *echo.Context {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	rec := httptest.NewRecorder()

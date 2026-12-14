@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/stream"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/stream"
 	"github.com/spf13/cobra"
 )
 

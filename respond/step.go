@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 const (
@@ -37,7 +37,7 @@ type ReturnResult struct {
 }
 
 type Steps struct {
-	ctx    echo.Context
+	ctx    *echo.Context
 	stream bool
 	mu     sync.Mutex
 	rows   map[string]*Step
@@ -47,25 +47,25 @@ type stepsKey struct{}
 
 func FrameLimitMiddleware(bytes int) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			ctx.Set("frame_limit", bytes)
 			return next(ctx)
 		}
 	}
 }
 
-func GetFrameLimit(ctx echo.Context) int {
+func GetFrameLimit(ctx *echo.Context) int {
 	if declared, ok := ctx.Get("frame_limit").(int); ok {
 		return declared
 	}
 	return FrameLimit
 }
 
-func Streaming(ctx echo.Context) bool {
+func Streaming(ctx *echo.Context) bool {
 	return strings.Contains(ctx.Request().Header.Get(echo.HeaderAccept), MIMEEventStream)
 }
 
-func GetSteps(ctx echo.Context) *Steps {
+func GetSteps(ctx *echo.Context) *Steps {
 	if s, ok := ctx.Get("steps").(*Steps); ok {
 		return s
 	}
@@ -122,8 +122,11 @@ func (s *Steps) end(id, status string, data any, message string) {
 	}
 }
 
-func writeEvent(ctx echo.Context, event string, data any) error {
-	res := ctx.Response()
+func writeEvent(ctx *echo.Context, event string, data any) error {
+	res, err := echo.UnwrapResponse(ctx.Response())
+	if err != nil {
+		return err
+	}
 	if !res.Committed {
 		res.Header().Set(echo.HeaderContentType, MIMEEventStream)
 		res.Header().Set("Cache-Control", "no-cache")
@@ -143,7 +146,7 @@ func writeEvent(ctx echo.Context, event string, data any) error {
 	return nil
 }
 
-func write(ctx echo.Context, statusCode int, returnData ReturnObject) error {
+func write(ctx *echo.Context, statusCode int, returnData ReturnObject) error {
 	if Streaming(ctx) {
 		return writeEvent(ctx, "result", ReturnResult{Status: statusCode, Body: returnData})
 	}

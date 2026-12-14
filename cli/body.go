@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nimling/nimbody/mcp"
+	"github.com/nimling/nimbody/v2/mcp"
 	"github.com/spf13/cobra"
 )
 

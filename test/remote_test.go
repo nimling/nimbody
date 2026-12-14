@@ -20,12 +20,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody"
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/endpoint"
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/endpoint"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
@@ -52,7 +52,7 @@ var remoteSeen struct {
 	accept []string
 }
 
-func seeAccept(ctx echo.Context) {
+func seeAccept(ctx *echo.Context) {
 	remoteSeen.Lock()
 	defer remoteSeen.Unlock()
 	remoteSeen.accept = append(remoteSeen.accept, ctx.Request().Method+" "+ctx.Request().Header.Get(echo.HeaderAccept))
@@ -60,7 +60,7 @@ func seeAccept(ctx echo.Context) {
 
 func remoteService() (*echo.Echo, *mcp.Server) {
 	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get(echo.HeaderAuthorization) != "Bearer good" {
 				return ctx.String(http.StatusUnauthorized, "Unauthorized")
 			}
@@ -69,7 +69,7 @@ func remoteService() (*echo.Echo, *mcp.Server) {
 		}
 	}
 	owner := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Param("article_id") == "locked" {
 				return respond.Error(ctx, http.StatusForbidden, "no claim reaches article locked")
 			}
@@ -77,7 +77,7 @@ func remoteService() (*echo.Echo, *mcp.Server) {
 		}
 	}
 	get := mcp.Define(mcp.Spec{Name: "article_get", Description: "Read one article", Method: http.MethodGet, Path: "/articles/:article_id", Access: mcp.AccessRead, Middleware: []echo.MiddlewareFunc{owner}},
-		func(ctx echo.Context, in articleInput) (article, error) {
+		func(ctx *echo.Context, in articleInput) (article, error) {
 			seeAccept(ctx)
 			if in.ArticleID == "gone" {
 				return article{}, echo.NewHTTPError(http.StatusNotFound, "no article is gone")
@@ -85,15 +85,15 @@ func remoteService() (*echo.Echo, *mcp.Server) {
 			return article{ID: in.ArticleID, Title: "Orion", Reader: ctx.Get("user").(string)}, nil
 		})
 	list := mcp.Define(mcp.Spec{Name: "article_list", Description: "Read articles", Method: http.MethodGet, Path: "/articles", Access: mcp.AccessRead},
-		func(ctx echo.Context, in struct{}) (mcp.List[article], error) {
+		func(ctx *echo.Context, in struct{}) (mcp.List[article], error) {
 			return mcp.List[article]{Rows: []article{{ID: "a", Title: "Orion"}, {ID: "b", Title: "Atlas"}}, Total: 9}, nil
 		})
 	create := mcp.Define(mcp.Spec{Name: "article_create", Description: "Add an article", Method: http.MethodPost, Path: "/articles", Access: mcp.AccessWrite},
-		func(ctx echo.Context, in articleCreate) (article, error) {
+		func(ctx *echo.Context, in articleCreate) (article, error) {
 			return article{ID: "new", Title: in.Title}, nil
 		})
 	publish := mcp.Define(mcp.Spec{Name: "article_publish", Description: "Publish an article", Method: http.MethodPost, Path: "/articles/:article_id/publish", Status: http.StatusOK, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in articleInput) (article, error) {
+		func(ctx *echo.Context, in articleInput) (article, error) {
 			seeAccept(ctx)
 			steps := respond.GetSteps(ctx)
 			steps.Start("publish", "publish the article", "")
@@ -354,7 +354,7 @@ type source struct {
 
 func routeService(chain *int) (*echo.Echo, []mcp.Operation) {
 	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get(echo.HeaderAuthorization) != "Bearer good" {
 				return ctx.String(http.StatusUnauthorized, "Unauthorized")
 			}
@@ -363,7 +363,7 @@ func routeService(chain *int) (*echo.Echo, []mcp.Operation) {
 		}
 	}
 	session := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			slug := ctx.Param("app_slug")
 			if slug == "" {
 				slug = ctx.Request().Header.Get("SAuth-App-Slug")
@@ -375,7 +375,7 @@ func routeService(chain *int) (*echo.Echo, []mcp.Operation) {
 			return next(ctx)
 		}
 	}
-	read := func(ctx echo.Context, in sourceInput) (source, error) {
+	read := func(ctx *echo.Context, in sourceInput) (source, error) {
 		query := map[string]string{}
 		for key := range ctx.QueryParams() {
 			query[key] = ctx.QueryParam(key)
@@ -388,11 +388,11 @@ func routeService(chain *int) (*echo.Echo, []mcp.Operation) {
 	test := mcp.Define(mcp.Spec{Name: "source_test", Description: "Test a source", Method: http.MethodPost, Path: "/sources/:source_id/test", Status: http.StatusOK, Access: mcp.AccessWrite, Middleware: chained}, read)
 	run := mcp.Define(mcp.Spec{Name: "source_run", Description: "Run a source", Method: http.MethodPost, Path: "/sources/:source_id/run", Status: http.StatusAccepted, Access: mcp.AccessWrite, Middleware: chained}, read)
 	remove := mcp.Define(mcp.Spec{Name: "source_delete", Description: "Delete a source", Method: http.MethodDelete, Path: "/sources/:source_id", Status: http.StatusNoContent, Access: mcp.AccessDestructive, Middleware: chained},
-		func(ctx echo.Context, in sourceInput) (struct{}, error) {
+		func(ctx *echo.Context, in sourceInput) (struct{}, error) {
 			return struct{}{}, nil
 		})
 	check := mcp.Define(mcp.Spec{Name: "source_check", Description: "Check a source", Method: http.MethodPost, Path: "/sources/:source_id/check", Status: http.StatusOK, Invalid: "the check body is malformed", Access: mcp.AccessRead, Middleware: chained},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			SourceID string `param:"source_id" json:"source_id"`
 			AppSlug  string `header:"SAuth-App-Slug" json:"app_slug,omitempty"`
 			Limit    int    `json:"limit_rows"`
@@ -644,7 +644,7 @@ func (r readCounter) Read(p []byte) (int, error) {
 
 func bodyService() *echo.Echo {
 	put := mcp.Define(mcp.Spec{Name: "device_update", Description: "Change a device", Method: http.MethodPut, Path: "/devices/:device_id", Access: mcp.AccessWrite},
-		func(ctx echo.Context, in deviceInput) (map[string]any, error) {
+		func(ctx *echo.Context, in deviceInput) (map[string]any, error) {
 			if denied := in.Deny("id", "sa_*"); len(denied) > 0 {
 				return nil, &respond.Rejection{Status: http.StatusBadRequest, Message: "read only fields: " + denied[0]}
 			}
@@ -663,7 +663,7 @@ func bodyService() *echo.Echo {
 			}, nil
 		})
 	call := mcp.Define(mcp.Spec{Name: "operation_call", Description: "Call an operation", Method: http.MethodPost, Path: "/calls/:name", Status: http.StatusOK, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in callInput) (map[string]any, error) {
+		func(ctx *echo.Context, in callInput) (map[string]any, error) {
 			if in.Name == "gone" {
 				return nil, &respond.Rejection{Status: http.StatusNotFound, Message: "operation not found"}
 			}
@@ -780,7 +780,7 @@ func TestDefineRawBodyAnswersNotFoundBeforeTheBodyIsRead(t *testing.T) {
 
 func TestOperationCommandSendsTheRawBodyAsGiven(t *testing.T) {
 	operation := mcp.Define(mcp.Spec{Name: "operation_call", Description: "Call an operation", Method: http.MethodPost, Path: "/calls/:name", Access: mcp.AccessWrite},
-		func(ctx echo.Context, in callInput) (map[string]any, error) {
+		func(ctx *echo.Context, in callInput) (map[string]any, error) {
 			return nil, nil
 		})
 	var sent []byte
@@ -825,14 +825,14 @@ type syncRun struct {
 
 func answerService() (*echo.Echo, []mcp.Operation) {
 	post := mcp.Define(mcp.Spec{Name: "mapper_create", Description: "Add a mapper, or answer the one with the same name", Method: http.MethodPost, Path: "/mappers", Access: mcp.AccessWrite},
-		func(ctx echo.Context, in articleCreate) (mcp.Answer[article], error) {
+		func(ctx *echo.Context, in articleCreate) (mcp.Answer[article], error) {
 			if in.Title == "existing" {
 				return mcp.Answer[article]{Data: article{ID: "old", Title: in.Title}, Status: http.StatusOK}, nil
 			}
 			return mcp.Answer[article]{Data: article{ID: "new", Title: in.Title}}, nil
 		})
 	sync := mcp.Define(mcp.Spec{Name: "node_sync", Description: "Sync a node", Method: http.MethodPost, Path: "/nodes/:node_id/sync", Status: http.StatusOK, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			NodeID string `param:"node_id" json:"node_id"`
 		}) (mcp.Answer[syncRun], error) {
 			run := syncRun{ID: in.NodeID, Mappers: []string{"m1", "m2", "m3"}}
@@ -840,14 +840,14 @@ func answerService() (*echo.Echo, []mcp.Operation) {
 			return mcp.Answer[syncRun]{Data: run, Count: &count}, nil
 		})
 	test := mcp.Define(mcp.Spec{Name: "node_test", Description: "Test a node", Method: http.MethodPost, Path: "/nodes/:node_id/test", Status: http.StatusOK, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			NodeID string `param:"node_id" json:"node_id"`
 		}) (mcp.Answer[[]string], error) {
 			one := 1
 			return mcp.Answer[[]string]{Data: []string{"a", "b", "c"}, Count: &one}, nil
 		})
 	objects := mcp.Define(mcp.Spec{Name: "provider_object_get", Description: "Read provider objects", Method: http.MethodGet, Path: "/providers/:provider_id/objects", Access: mcp.AccessRead},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			ProviderID string `param:"provider_id" json:"provider_id"`
 		}) (mcp.Answer[[]article], error) {
 			none := 0
@@ -943,7 +943,7 @@ type feedInput struct {
 
 func fileService() (*echo.Echo, []mcp.Operation) {
 	create := mcp.Define(mcp.Spec{Name: "asset_create", Description: "Add an asset", Method: http.MethodPost, Path: "/assets", FileLimit: 16, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in assetUpload) (map[string]any, error) {
+		func(ctx *echo.Context, in assetUpload) (map[string]any, error) {
 			extra := []string{}
 			for _, file := range in.Extra {
 				extra = append(extra, file.Name+":"+string(file.Content))
@@ -951,7 +951,7 @@ func fileService() (*echo.Echo, []mcp.Operation) {
 			return map[string]any{"name": in.Name, "size": in.Size, "has_name": in.HasKey("name"), "file_name": in.File.Name, "content_type": in.File.ContentType, "content": string(in.File.Content), "extra": extra}, nil
 		})
 	data := mcp.Define(mcp.Spec{Name: "asset_data", Description: "Read the bytes of an asset", Method: http.MethodGet, Path: "/assets/:asset_id/data", FileLimit: 32, Access: mcp.AccessRead},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			AssetID string `param:"asset_id" json:"asset_id"`
 		}) (mcp.Blob, error) {
 			switch in.AssetID {
@@ -965,7 +965,7 @@ func fileService() (*echo.Echo, []mcp.Operation) {
 			return mcp.Blob{Content: []byte("%PDF-1.7"), ContentType: "application/pdf"}, nil
 		})
 	feed := mcp.Define(mcp.Spec{Name: "subscription_create", Description: "Add a subscription from a feed", Method: http.MethodPost, Path: "/subscriptions", Status: http.StatusOK, Access: mcp.AccessWrite},
-		func(ctx echo.Context, in feedInput) (map[string]any, error) {
+		func(ctx *echo.Context, in feedInput) (map[string]any, error) {
 			raw, err := io.ReadAll(ctx.Request().Body)
 			if err != nil {
 				return nil, err
@@ -1223,7 +1223,7 @@ func TestRemoteBridgeKeepsTheLocalTools(t *testing.T) {
 
 func tableService() *echo.Echo {
 	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(ctx echo.Context) error {
+		return func(ctx *echo.Context) error {
 			if ctx.Request().Header.Get(echo.HeaderAuthorization) != "Bearer good" {
 				return ctx.String(http.StatusUnauthorized, "Unauthorized")
 			}
@@ -1233,17 +1233,17 @@ func tableService() *echo.Echo {
 	}
 	e := echo.New()
 	api := e.Group("/api", auth)
-	api.GET("/articles", func(ctx echo.Context) error {
+	api.GET("/articles", func(ctx *echo.Context) error {
 		rows := []article{{ID: "a", Title: "Orion", Reader: ctx.Get("user").(string)}, {ID: "b", Title: ctx.QueryParam("title")}}
 		return respond.JSON(ctx, http.StatusOK, rows, 2)
 	})
-	api.GET("/articles/:article_id", func(ctx echo.Context) error {
+	api.GET("/articles/:article_id", func(ctx *echo.Context) error {
 		if ctx.Param("article_id") == "locked" {
 			return respond.Error(ctx, http.StatusForbidden, "no claim reaches article locked")
 		}
 		return respond.JSON(ctx, http.StatusOK, article{ID: ctx.Param("article_id"), Title: "Orion", Reader: ctx.Get("user").(string)}, 1)
 	})
-	api.POST("/articles", func(ctx echo.Context) error {
+	api.POST("/articles", func(ctx *echo.Context) error {
 		var in articleCreate
 		if err := ctx.Bind(&in); err != nil {
 			return respond.Error(ctx, http.StatusBadRequest, "Invalid JSON body")
@@ -1253,10 +1253,10 @@ func tableService() *echo.Echo {
 		steps.Done("store", nil)
 		return respond.JSON(ctx, http.StatusCreated, article{ID: "new", Title: in.Title, Reader: ctx.Get("user").(string)}, 1)
 	})
-	api.DELETE("/articles/:article_id", func(ctx echo.Context) error {
+	api.DELETE("/articles/:article_id", func(ctx *echo.Context) error {
 		return respond.NoContent(ctx, http.StatusNoContent)
 	})
-	api.GET("/articles/:article_id/cover", func(ctx echo.Context) error {
+	api.GET("/articles/:article_id/cover", func(ctx *echo.Context) error {
 		return ctx.Blob(http.StatusOK, "image/png", []byte("png"))
 	})
 	table := cli.Table{Name: "demo", Resources: []cli.Resource{{

@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/respond"
-	"github.com/nimling/nimbody/shape"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/respond"
+	"github.com/nimling/nimbody/v2/shape"
 )
 
 const (
@@ -42,7 +42,7 @@ type structured struct {
 	Count  *int `json:"count,omitempty"`
 }
 
-func base(ctx echo.Context) string {
+func base(ctx *echo.Context) string {
 	return ctx.Scheme() + "://" + ctx.Request().Host
 }
 
@@ -51,12 +51,12 @@ func (s *Server) Mount(e *echo.Echo, middleware ...echo.MiddlewareFunc) {
 	e.GET(ResourceMetadataPath+MountPath, s.metadata)
 	group := e.Group(MountPath, append([]echo.MiddlewareFunc{challenge}, middleware...)...)
 	group.POST("", s.handle)
-	group.GET("", func(ctx echo.Context) error {
+	group.GET("", func(ctx *echo.Context) error {
 		return ctx.NoContent(http.StatusMethodNotAllowed)
 	})
 }
 
-func (s *Server) metadata(ctx echo.Context) error {
+func (s *Server) metadata(ctx *echo.Context) error {
 	body, err := json.Marshal(ResourceMetadata{
 		Resource:               base(ctx) + MountPath,
 		AuthorizationServers:   []string{s.AuthorizationServer},
@@ -70,9 +70,12 @@ func (s *Server) metadata(ctx echo.Context) error {
 }
 
 func challenge(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(ctx echo.Context) error {
+	return func(ctx *echo.Context) error {
 		header := `Bearer resource_metadata="` + base(ctx) + ResourceMetadataPath + MountPath + `"`
-		res := ctx.Response()
+		res, err := echo.UnwrapResponse(ctx.Response())
+		if err != nil {
+			return err
+		}
 		res.Before(func() {
 			if res.Status == http.StatusUnauthorized {
 				res.Header().Set(echo.HeaderWWWAuthenticate, header)
@@ -136,7 +139,7 @@ func (s *Server) remotePages() []Page {
 	return pages
 }
 
-func reply(ctx echo.Context, id json.RawMessage, body map[string]any) error {
+func reply(ctx *echo.Context, id json.RawMessage, body map[string]any) error {
 	body["jsonrpc"] = "2.0"
 	body["id"] = id
 	encoded, err := json.Marshal(body)
@@ -146,7 +149,7 @@ func reply(ctx echo.Context, id json.RawMessage, body map[string]any) error {
 	return ctx.Blob(http.StatusOK, echo.MIMEApplicationJSON, encoded)
 }
 
-func (s *Server) handle(ctx echo.Context) error {
+func (s *Server) handle(ctx *echo.Context) error {
 	var req request
 	if err := json.NewDecoder(ctx.Request().Body).Decode(&req); err != nil {
 		return reply(ctx, json.RawMessage("null"), map[string]any{"error": map[string]any{"code": -32700, "message": "parse error"}})
@@ -171,7 +174,10 @@ func (s *Server) handle(ctx echo.Context) error {
 		return reply(ctx, req.ID, map[string]any{"result": callResult{Content: []content{{Type: "text", Text: result}}, IsError: failed}})
 	}
 
-	res := ctx.Response()
+	res, err := echo.UnwrapResponse(ctx.Response())
+	if err != nil {
+		return err
+	}
 	streaming := len(c.Meta.ProgressToken) > 0 && strings.Contains(ctx.Request().Header.Get(echo.HeaderAccept), respond.MIMEEventStream)
 	seen := 0
 	frame := func(body map[string]any) {
@@ -210,7 +216,7 @@ func (s *Server) operation(name string) (Operation, bool) {
 	return Operation{}, false
 }
 
-func (s *Server) invoke(ctx echo.Context, operation Operation, arguments json.RawMessage, onStep func(respond.Step)) callResult {
+func (s *Server) invoke(ctx *echo.Context, operation Operation, arguments json.RawMessage, onStep func(respond.Step)) callResult {
 	var shaper shape.Shape
 	var page paging
 	values := map[string]any{}
@@ -295,9 +301,9 @@ func (s *Server) invoke(ctx echo.Context, operation Operation, arguments json.Ra
 	return callResult{Content: []content{{Type: "text", Text: out.String()}}, StructuredContent: value}
 }
 
-func (s *Server) dispatch(ctx echo.Context, operation Operation, arguments json.RawMessage, values map[string]any, page paging, onStep func(respond.Step)) (structured, int, string, error) {
+func (s *Server) dispatch(ctx *echo.Context, operation Operation, arguments json.RawMessage, values map[string]any, page paging, onStep func(respond.Step)) (structured, int, string, error) {
 	given := map[string]string{}
-	var names, params []string
+	params := echo.PathValues{}
 	query := url.Values{}
 	header := http.Header{}
 	add := func(key string, value any) {
@@ -320,8 +326,7 @@ func (s *Server) dispatch(ctx echo.Context, operation Operation, arguments json.
 				continue
 			}
 			given[input.Param] = shape.Cell(value)
-			names = append(names, input.Param)
-			params = append(params, shape.Cell(value))
+			params = append(params, echo.PathValue{Name: input.Param, Value: shape.Cell(value)})
 		case InHeader:
 			header.Set(input.Param, shape.Cell(value))
 		case InQuery:
@@ -359,12 +364,7 @@ func (s *Server) dispatch(ctx echo.Context, operation Operation, arguments json.
 	}
 
 	request, response, matched := ctx.Request(), ctx.Response(), ctx.Path()
-	savedNames, savedParams := ctx.ParamNames(), ctx.ParamValues()
-	cached := ctx.QueryParams()
-	savedQuery := url.Values{}
-	for key, value := range cached {
-		savedQuery[key] = value
-	}
+	savedParams := append(echo.PathValues{}, ctx.PathValues()...)
 	clone := request.Clone(request.Context())
 	clone.Method = operation.Method
 	clone.URL = &url.URL{Path: path, RawQuery: query.Encode()}
@@ -391,30 +391,20 @@ func (s *Server) dispatch(ctx echo.Context, operation Operation, arguments json.
 	}
 	recorder := &capture{header: http.Header{}, onStep: onStep}
 	ctx.SetRequest(clone)
-	ctx.SetResponse(echo.NewResponse(recorder, ctx.Echo()))
+	ctx.SetResponse(echo.NewResponse(recorder, ctx.Logger()))
 	ctx.SetPath(route)
-	ctx.SetParamNames(names...)
-	ctx.SetParamValues(params...)
-	clear(cached)
-	for key, value := range query {
-		cached[key] = value
-	}
+	ctx.SetPathValues(params)
 	defer func() {
 		ctx.SetRequest(request)
 		ctx.SetResponse(response)
 		ctx.SetPath(matched)
-		ctx.SetParamNames(savedNames...)
-		ctx.SetParamValues(savedParams...)
-		clear(cached)
-		for key, value := range savedQuery {
-			cached[key] = value
-		}
+		ctx.SetPathValues(savedParams)
 	}()
 
 	var value structured
 	var total int
 	reached := false
-	handler := func(inner echo.Context) error {
+	handler := func(inner *echo.Context) error {
 		reached = true
 		value, total, err = operation.call(inner, arguments)
 		return nil

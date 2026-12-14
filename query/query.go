@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 var paginationParams = map[string]bool{
@@ -118,7 +118,7 @@ func (q *QueryParams) GetWith() ([]WithToken, error) {
 
 type QueryParam map[string][]string
 
-func ValidateQueryParams(ctx echo.Context, paginated bool, allowed ...any) (*QueryParams, error) {
+func ValidateQueryParams(ctx *echo.Context, paginated bool, allowed ...any) (*QueryParams, error) {
 	canonical := make(url.Values)
 	groupOf := make(map[string]string)
 	nested := make(map[string]map[string]string)

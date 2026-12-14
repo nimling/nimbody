@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-	"github.com/nimling/nimbody/state"
+	"github.com/nimling/nimbody/v2/state"
 )
 
 func valueOf(data any, typ tftypes.Type) (tftypes.Value, error) {

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 type JSONBody map[string]interface{}
@@ -65,7 +65,7 @@ func (v *BodyValidator) ForObject(key string) *BodyValidator {
 	return nil
 }
 
-func Validator(ctx echo.Context) (*BodyValidator, error) {
+func Validator(ctx *echo.Context) (*BodyValidator, error) {
 	var buf bytes.Buffer
 	tee := io.TeeReader(ctx.Request().Body, &buf)
 
@@ -78,7 +78,7 @@ func Validator(ctx echo.Context) (*BodyValidator, error) {
 	return &BodyValidator{Body: body}, nil
 }
 
-func Bind(ctx echo.Context, i interface{}) (*BodyValidator, error) {
+func Bind(ctx *echo.Context, i interface{}) (*BodyValidator, error) {
 	bv, err := Validator(ctx)
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ type Body struct {
 	target any
 }
 
-func (b *Body) Bound(ctx echo.Context, target any) error {
+func (b *Body) Bound(ctx *echo.Context, target any) error {
 	bv, err := Bind(ctx, target)
 	if err != nil {
 		return err

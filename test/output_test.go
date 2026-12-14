@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/shape"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/shape"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )

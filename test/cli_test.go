@@ -13,10 +13,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody/cli"
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2/cli"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
@@ -555,7 +555,7 @@ func TestCLIToolsDestructiveNeedsUserInteraction(t *testing.T) {
 
 func TestCLIOperationExampleReachesCommandAndTool(t *testing.T) {
 	operation := mcp.Define(mcp.Spec{Name: "article_get", Description: "Read one article", Method: "GET", Path: "/articles/:article_id", Access: mcp.AccessRead, Example: "demo article get 42"},
-		func(ctx echo.Context, in struct {
+		func(ctx *echo.Context, in struct {
 			ArticleID string `param:"article_id" json:"article_id"`
 		}) (toolArticle, error) {
 			return toolArticle{}, nil

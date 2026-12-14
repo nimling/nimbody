@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/labstack/echo/v4"
-	"github.com/nimling/nimbody"
-	"github.com/nimling/nimbody/mcp"
-	"github.com/nimling/nimbody/respond"
+	"github.com/labstack/echo/v5"
+	"github.com/nimling/nimbody/v2"
+	"github.com/nimling/nimbody/v2/mcp"
+	"github.com/nimling/nimbody/v2/respond"
 )
 
 const FormatVersion = "2"
@@ -55,16 +55,16 @@ type Resolver interface {
 }
 
 type Context struct {
-	echo.Context
+	*echo.Context
 	Service     string
 	Version     string
 	Headers     []mcp.Header
 	Transaction func(ctx context.Context, run func(ctx context.Context) error) error
 	Keys        Resolver
-	Names       func(ctx echo.Context) (map[string]any, error)
-	PostAsset   func(ctx echo.Context, name string, body []byte) (string, error)
-	GetAsset    func(ctx echo.Context, assetID string) ([]byte, error)
-	Progress    func(ctx echo.Context, result Result)
+	Names       func(ctx *echo.Context) (map[string]any, error)
+	PostAsset   func(ctx *echo.Context, name string, body []byte) (string, error)
+	GetAsset    func(ctx *echo.Context, assetID string) ([]byte, error)
+	Progress    func(ctx *echo.Context, result Result)
 	Steps       *respond.Steps
 }
 
@@ -368,11 +368,11 @@ func Register(host Context, middleware []echo.MiddlewareFunc, definitions ...Def
 	export := append([]echo.MiddlewareFunc{respond.FrameLimitMiddleware(0)}, middleware...)
 
 	schema := mcp.Define(mcp.Spec{Name: "state", Description: "The state schema: every group with its create body schema, dependencies, references, filters, field flags and the format version", Method: http.MethodGet, Path: Path, Access: mcp.AccessRead, Headers: host.Headers, Middleware: chain},
-		func(ctx echo.Context, in struct{}) (Document, error) {
+		func(ctx *echo.Context, in struct{}) (Document, error) {
 			return s.document(), nil
 		})
 	exported := mcp.Define(mcp.Spec{Name: "state_export", Description: "Export records by group, filter and keys as state lines, or store the export as an asset and answer its id", Method: http.MethodPost, Path: Path + "/export", Access: mcp.AccessRead, Headers: host.Headers, Middleware: export},
-		func(ctx echo.Context, in ExportRequest) (any, error) {
+		func(ctx *echo.Context, in ExportRequest) (any, error) {
 			file, err := s.export(s.context(ctx), in)
 			if err != nil {
 				return nil, err
@@ -384,7 +384,7 @@ func Register(host Context, middleware []echo.MiddlewareFunc, definitions ...Def
 		})
 	exported.Route = s.postExport
 	imported := mcp.Define(mcp.Spec{Name: "state_import", Description: "Import a stored export by asset id: upsert, create, sync, skip, replace, merge or latest, with deletes by key and a dry run that lists every outcome", Method: http.MethodPost, Path: Path + "/import", Access: mcp.AccessDestructive, Headers: host.Headers, Middleware: chain},
-		func(ctx echo.Context, in ImportRequest) (ImportResponse, error) {
+		func(ctx *echo.Context, in ImportRequest) (ImportResponse, error) {
 			if in.AssetID == "" {
 				return ImportResponse{}, echo.NewHTTPError(http.StatusBadRequest, "an import over mcp takes asset_id")
 			}
@@ -435,7 +435,7 @@ func ordered(declared []group, byName map[string]group) []group {
 	return out
 }
 
-func (s *service) context(ctx echo.Context) *Context {
+func (s *service) context(ctx *echo.Context) *Context {
 	c := s.host
 	c.Context = ctx
 	c.Steps = respond.GetSteps(ctx)
@@ -463,7 +463,7 @@ func (s *service) document() Document {
 	return doc
 }
 
-func (s *service) postExport(ctx echo.Context) error {
+func (s *service) postExport(ctx *echo.Context) error {
 	c := s.context(ctx)
 	var in ExportRequest
 	if err := json.NewDecoder(ctx.Request().Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
@@ -493,7 +493,7 @@ func (s *service) postExport(ctx echo.Context) error {
 	return file.Write(res)
 }
 
-func (s *service) postImport(ctx echo.Context) error {
+func (s *service) postImport(ctx *echo.Context) error {
 	c := s.context(ctx)
 	in, file, err := s.importRequest(ctx)
 	if err != nil {
@@ -506,7 +506,7 @@ func (s *service) postImport(ctx echo.Context) error {
 	return respond.JSON(ctx, http.StatusOK, out, len(out.Results))
 }
 
-func (s *service) importRequest(ctx echo.Context) (ImportRequest, File, error) {
+func (s *service) importRequest(ctx *echo.Context) (ImportRequest, File, error) {
 	req := ctx.Request()
 	var in ImportRequest
 	kind := req.Header.Get(echo.HeaderContentType)
@@ -582,7 +582,7 @@ func (s *service) importRequest(ctx echo.Context) (ImportRequest, File, error) {
 	return in, file, err
 }
 
-func (s *service) store(ctx echo.Context, file File) (Stored, error) {
+func (s *service) store(ctx *echo.Context, file File) (Stored, error) {
 	if s.host.PostAsset == nil {
 		return Stored{}, echo.NewHTTPError(http.StatusBadRequest, "this service does not store exports")
 	}
@@ -597,7 +597,7 @@ func (s *service) store(ctx echo.Context, file File) (Stored, error) {
 	return Stored{AssetID: id, Manifest: file.Manifest}, nil
 }
 
-func (s *service) load(ctx echo.Context, assetID string) (File, error) {
+func (s *service) load(ctx *echo.Context, assetID string) (File, error) {
 	if s.host.GetAsset == nil {
 		return File{}, echo.NewHTTPError(http.StatusBadRequest, "this service does not store exports")
 	}
@@ -612,7 +612,7 @@ func (s *service) load(ctx echo.Context, assetID string) (File, error) {
 	return file, nil
 }
 
-func failure(ctx echo.Context, name string, err error) error {
+func failure(ctx *echo.Context, name string, err error) error {
 	var rejected *echo.HTTPError
 	if errors.As(err, &rejected) {
 		return respond.Error(ctx, rejected.Code, message(rejected))
@@ -624,9 +624,7 @@ func failure(ctx echo.Context, name string, err error) error {
 func message(err error) string {
 	var rejected *echo.HTTPError
 	if errors.As(err, &rejected) {
-		if text, ok := rejected.Message.(string); ok {
-			return text
-		}
+		return rejected.Message
 	}
 	return err.Error()
 }
