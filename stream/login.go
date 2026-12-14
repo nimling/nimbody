@@ -14,11 +14,12 @@ var loginSource string
 var loginPage = template.Must(template.New("login").Parse(loginSource))
 
 type LoginPage struct {
-	Name    string
-	Product string
-	Title   string
-	Message string
-	Failed  bool
+	Name     string
+	Product  string
+	Title    string
+	Message  string
+	Failed   bool
+	Template string
 }
 
 func (p LoginPage) GetMark() string {
@@ -31,6 +32,20 @@ func (p LoginPage) GetMark() string {
 
 func GetLoginPage(page LoginPage) ([]byte, error) {
 	var out bytes.Buffer
-	err := loginPage.Execute(&out, page)
-	return out.Bytes(), err
+	var own error
+	if page.Template != "" {
+		custom, err := template.New("login").Parse(page.Template)
+		if err == nil {
+			err = custom.Execute(&out, page)
+		}
+		if err == nil {
+			return out.Bytes(), nil
+		}
+		own = err
+		out.Reset()
+	}
+	if err := loginPage.Execute(&out, page); err != nil {
+		return out.Bytes(), err
+	}
+	return out.Bytes(), own
 }

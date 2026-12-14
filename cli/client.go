@@ -48,6 +48,7 @@ type Client struct {
 	Product      string
 	Version      func() string
 	LoginPath    string
+	LoginPage    string
 	TokenPath    string
 	RevokePath   string
 	IdentityPath string

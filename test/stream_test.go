@@ -65,6 +65,8 @@ func TestStreamMachine(t *testing.T) {
 func TestLoginPageEscapesAndMarksFailure(t *testing.T) {
 	ok, err := stream.GetLoginPage(stream.LoginPage{Name: "scon", Product: "Samna Connect", Title: "Signed in", Message: "Return to your terminal."})
 	assert.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(ok), "<!doctype html>"))
+	assert.Contains(t, string(ok), "<title>Samna Connect · Signed in</title>")
 	assert.Contains(t, string(ok), "<h1>Signed in</h1>")
 	assert.Contains(t, string(ok), `<span class="cli">scon</span>`)
 	assert.Contains(t, string(ok), `<span class="brand-name">Samna Connect</span>`)
@@ -75,6 +77,30 @@ func TestLoginPageEscapesAndMarksFailure(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Contains(t, string(failed), "card failed")
 	assert.NotContains(t, string(failed), "<script>x</script>")
+}
+
+func TestLoginPageRendersTheCliTemplate(t *testing.T) {
+	page := stream.LoginPage{Name: "qubo", Product: "quillborne", Title: "Signed in", Message: "<b>back</b>", Template: `<title>{{.Product}} · {{.Title}}</title><i>{{.GetMark}}</i><span>{{.Name}}</span><p>{{.Message}}</p>{{if .Failed}}failed{{end}}`}
+	ok, err := stream.GetLoginPage(page)
+	assert.NoError(t, err)
+	assert.Equal(t, `<title>quillborne · Signed in</title><i>Q</i><span>qubo</span><p>&lt;b&gt;back&lt;/b&gt;</p>`, string(ok))
+
+	page.Failed = true
+	failed, err := stream.GetLoginPage(page)
+	assert.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(failed), "failed"))
+}
+
+func TestLoginPageFallsBackWhenTheCliTemplateBreaks(t *testing.T) {
+	builtIn, err := stream.GetLoginPage(stream.LoginPage{Name: "qubo", Product: "Quillborne", Title: "Signed in", Message: "Return to your terminal."})
+	assert.NoError(t, err)
+	for name, source := range map[string]string{"parse": `<h1>{{.Title</h1>`, "execute": `<h1>{{.Missing}}</h1>`} {
+		t.Run(name, func(t *testing.T) {
+			page, err := stream.GetLoginPage(stream.LoginPage{Name: "qubo", Product: "Quillborne", Title: "Signed in", Message: "Return to your terminal.", Template: source})
+			assert.Error(t, err)
+			assert.Equal(t, string(builtIn), string(page))
+		})
+	}
 }
 
 func frameServer(middleware ...echo.MiddlewareFunc) *echo.Echo {

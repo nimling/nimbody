@@ -96,12 +96,15 @@ func (c *Client) GetLoginURL(challenge, redirect, state string) string {
 	return c.Endpoint() + c.LoginPath + "?" + query.Encode()
 }
 
-func (c *Client) page(title, message string, failed bool) []byte {
-	page, _ := stream.GetLoginPage(stream.LoginPage{Name: c.name(), Product: firstSet(c.Product, c.name()), Title: title, Message: message, Failed: failed})
+func (c *Client) page(errOut io.Writer, title, message string, failed bool) []byte {
+	page, err := stream.GetLoginPage(stream.LoginPage{Name: c.name(), Product: firstSet(c.Product, c.name()), Title: title, Message: message, Failed: failed, Template: c.LoginPage})
+	if err != nil {
+		fmt.Fprintln(errOut, StyleFor(errOut).Warn("the login page of "+c.name()+" did not render, the built in page answered: "+err.Error()))
+	}
 	return page
 }
 
-func (c *Client) loopbackCode(ctx context.Context, listener net.Listener, state string) (string, error) {
+func (c *Client) loopbackCode(ctx context.Context, errOut io.Writer, listener net.Listener, state string) (string, error) {
 	codes := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc(loopbackPath, func(w http.ResponseWriter, r *http.Request) {
@@ -109,10 +112,10 @@ func (c *Client) loopbackCode(ctx context.Context, listener net.Listener, state 
 		code := r.URL.Query().Get("code")
 		if code == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(state)) != 1 {
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write(c.page("Not signed in", "This sign in did not come from your terminal. Start it again with "+c.name()+" login.", true))
+			_, _ = w.Write(c.page(errOut, "Not signed in", "This sign in did not come from your terminal. Start it again with "+c.name()+" login.", true))
 			return
 		}
-		_, _ = w.Write(c.page("Signed in", c.name()+" has your sign in. Return to your terminal; you can close this tab.", false))
+		_, _ = w.Write(c.page(errOut, "Signed in", c.name()+" has your sign in. Return to your terminal; you can close this tab.", false))
 		select {
 		case codes <- code:
 		default:
@@ -147,7 +150,7 @@ func (c *Client) loginCode(cmd *cobra.Command, challenge string, noBrowser bool)
 			fmt.Fprintln(errOut, style.Dim("waiting for the sign in in the browser"))
 			ctx, cancel := context.WithTimeout(cmd.Context(), loginTimeout)
 			defer cancel()
-			code, err := c.loopbackCode(ctx, listener, state)
+			code, err := c.loopbackCode(ctx, errOut, listener, state)
 			if errors.Is(err, context.DeadlineExceeded) {
 				return "", Unauthenticated(fmt.Sprintf("the sign in was not completed within %s", loginTimeout), "Run '"+c.name()+" login' again.")
 			}
