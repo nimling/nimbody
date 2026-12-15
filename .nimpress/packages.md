@@ -108,7 +108,7 @@ Every company cli is its own Terraform provider, the same way it is its own mcp 
 
 The common endpoint set every api backed service mounts in one call, so the paths are the same on every host: `/api` stays the service's own, and `endpoint.Mount(e, endpoint.Set{…})` adds the rest.
 
-1. `/api/status` answers the service, its version and the endpoints it serves, and `/api/status/health` 200, or 503 when the `Health` hook fails. Every route of the set but `/mcp` is under `/api`.
+1. `Mount` places no status route. `GetStatus(set)` answers the service, its version and the endpoints it serves, and `GetHealth(check)` answers 200, or 503 when the check fails; the service mounts both in its own `/api/status` group, at `StatusPath` and `HealthPath` where that path is free. Every route but `/mcp` is under `/api`.
 
 2. `State` with its `Groups` mounts `/api/state` through `state.Register`, behind `APIMiddleware`, the service's own `/api` chain, filling the service and version from the set, and hands the state operations to `MCP`.
 

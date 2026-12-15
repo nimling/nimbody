@@ -39,8 +39,6 @@ type Health struct {
 }
 
 func Mount(e *echo.Echo, set Set) error {
-	status := Status{Service: set.Service, Version: set.Version, Endpoints: []string{APIPath, StatusPath}}
-
 	var operations []mcp.Operation
 	if set.State != nil {
 		host := *set.State
@@ -52,7 +50,6 @@ func Mount(e *echo.Echo, set Set) error {
 		}
 		operations = state.Register(host, set.APIMiddleware, set.Groups...)
 		mcp.Route(e.Group(APIPath), operations...)
-		status.Endpoints = append(status.Endpoints, APIPath+state.Path)
 	}
 
 	if set.MCP != nil {
@@ -74,20 +71,32 @@ func Mount(e *echo.Echo, set Set) error {
 			named[name] = true
 		}
 		set.MCP.Mount(e, set.MCPAccess...)
-		status.Endpoints = append(status.Endpoints, mcp.MountPath)
 	}
 
-	e.GET(StatusPath, func(ctx *echo.Context) error {
+	return nil
+}
+
+func GetStatus(set Set) echo.HandlerFunc {
+	status := Status{Service: set.Service, Version: set.Version, Endpoints: []string{APIPath, StatusPath}}
+	if set.State != nil {
+		status.Endpoints = append(status.Endpoints, APIPath+state.Path)
+	}
+	if set.MCP != nil {
+		status.Endpoints = append(status.Endpoints, mcp.MountPath)
+	}
+	return func(ctx *echo.Context) error {
 		return respond.JSON(ctx, http.StatusOK, status, 1)
-	})
-	e.GET(HealthPath, func(ctx *echo.Context) error {
-		if set.Health != nil {
-			if err := set.Health(ctx.Request().Context()); err != nil {
+	}
+}
+
+func GetHealth(check func(ctx context.Context) error) echo.HandlerFunc {
+	return func(ctx *echo.Context) error {
+		if check != nil {
+			if err := check(ctx.Request().Context()); err != nil {
 				ctx.Logger().Error("health: " + err.Error())
 				return respond.Error(ctx, http.StatusServiceUnavailable, "unhealthy", Health{Healthy: false})
 			}
 		}
 		return respond.JSON(ctx, http.StatusOK, Health{Healthy: true}, 1)
-	})
-	return nil
+	}
 }

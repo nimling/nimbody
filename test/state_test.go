@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1096,7 +1097,9 @@ func TestStateUnderAPIRunsTheServiceChain(t *testing.T) {
 	}
 	e := echo.New()
 	server := &mcp.Server{Name: "demo", Version: "v1"}
-	require.NoError(t, endpoint.Mount(e, endpoint.Set{Service: "demo", Version: "v1.2.3", MCP: server, APIMiddleware: []echo.MiddlewareFunc{claims}, State: &state.Context{Keys: m}, Groups: []state.Definition{memoryGroup[locationBody](m, "location")}}))
+	set := endpoint.Set{Service: "demo", Version: "v1.2.3", MCP: server, APIMiddleware: []echo.MiddlewareFunc{claims}, State: &state.Context{Keys: m}, Groups: []state.Definition{memoryGroup[locationBody](m, "location")}}
+	require.NoError(t, endpoint.Mount(e, set))
+	e.GET(endpoint.StatusPath, endpoint.GetStatus(set))
 	send := func(method, target, contentType, claim string, body []byte) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, bytes.NewReader(body))
 		req.Header.Set(echo.HeaderAuthorization, "Bearer anyone")
@@ -1785,4 +1788,30 @@ func TestStatePlaceholdersRefuseANameTheHostAndTheFileDefine(t *testing.T) {
 		assert.Equal(t, 2, m.count("location"), query)
 		assert.Equal(t, 2, m.count("room"), query)
 	}
+}
+
+func TestHealthAnswersTheCheckTheServiceMountsItWith(t *testing.T) {
+	e := echo.New()
+	healthy := true
+	e.GET("/api/status/health", endpoint.GetHealth(func(context.Context) error {
+		if healthy {
+			return nil
+		}
+		return errors.New("database down")
+	}))
+	get := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status/health", nil))
+		return rec
+	}
+	rec := get()
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"healthy": true`)
+	healthy = false
+	rec = get()
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"healthy": false`)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/status/health", nil))
+	assert.Equal(t, http.StatusNotFound, rec.Code, "nothing is served at the root")
 }
