@@ -244,12 +244,6 @@ func (s *Settings) Load(cmd *cobra.Command) error {
 		return Rejected("no config named "+name+" in "+homePath, "Run '"+s.Name+" config list' to see the configs, or '"+s.Name+" config set --config "+name+" key=value' to add it.")
 	}
 
-	process := map[string]string{}
-	for _, key := range s.Keys {
-		if value, ok := os.LookupEnv(key.Env); ok && value != "" {
-			process[key.Env] = value
-		}
-	}
 	files := map[string]string{}
 	for _, path := range s.envFiles {
 		values, err := godotenv.Read(path)
@@ -258,6 +252,28 @@ func (s *Settings) Load(cmd *cobra.Command) error {
 		}
 		for env, value := range values {
 			files[env] = value
+		}
+	}
+	if len(s.envFiles) > 0 {
+		inherited, err := godotenv.Read(".env")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Rejected("cannot read the env file .env: "+err.Error(), "")
+		}
+		for env, value := range inherited {
+			if _, defined := files[env]; defined {
+				continue
+			}
+			if current, set := os.LookupEnv(env); set && current == value {
+				if err := os.Unsetenv(env); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	process := map[string]string{}
+	for _, key := range s.Keys {
+		if value, ok := os.LookupEnv(key.Env); ok && value != "" {
+			process[key.Env] = value
 		}
 	}
 	for env, value := range files {

@@ -251,6 +251,32 @@ func TestConfigEnvFileLayersAboveConfigAndBelowTheEnvironment(t *testing.T) {
 	assert.Equal(t, "kept", os.Getenv("DEMO_EXTRA"), "an env file loads every key, not only the cli's own")
 }
 
+func TestConfigEnvFileDropsWhatTheWorkingDotenvLeftInTheEnvironment(t *testing.T) {
+	home, repo := configHome(t)
+	writeLocal(t, repo, "use: tst\n")
+	require.NoError(t, os.WriteFile(".env", []byte("DEMO_EXTRA=debug\nDEMO_APP_SLUG=local-app\nDEMO_OWN=dotenv\n"), 0o600))
+	file := filepath.Join(home, "values.env")
+	require.NoError(t, os.WriteFile(file, []byte("DEMO_ENDPOINT=https://file.example.com\n"), 0o600))
+
+	t.Setenv("DEMO_EXTRA", "debug")
+	t.Setenv("DEMO_APP_SLUG", "local-app")
+	t.Setenv("DEMO_OWN", "shell")
+	t.Setenv("DEMO_KEEP", "shell")
+	run := configTree(t)
+	require.NoError(t, run.execute("article", "get", "--env", file))
+	_, set := os.LookupEnv("DEMO_EXTRA")
+	assert.False(t, set, "a key the working .env set and the env file does not define leaves the run")
+	assert.Equal(t, cli.LayerConfig, layer(run.settings.Loaded, "app_slug").Layer)
+	assert.Equal(t, "demo", os.Getenv("DEMO_APP_SLUG"))
+	assert.Equal(t, "shell", os.Getenv("DEMO_OWN"), "a value the shell set over the .env stays")
+	assert.Equal(t, "shell", os.Getenv("DEMO_KEEP"), "a key the .env does not hold stays")
+	assert.Equal(t, "https://file.example.com", os.Getenv("DEMO_ENDPOINT"))
+
+	t.Setenv("DEMO_EXTRA", "debug")
+	require.NoError(t, configTree(t).execute("article", "get"))
+	assert.Equal(t, "debug", os.Getenv("DEMO_EXTRA"), "without --env the environment is left as it is")
+}
+
 func TestConfigFlagIsReportedAsTheFlagLayer(t *testing.T) {
 	configHome(t)
 	run := configTree(t)
