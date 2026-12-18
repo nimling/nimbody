@@ -61,6 +61,7 @@ type Context struct {
 	Headers     []mcp.Header
 	Transaction func(ctx context.Context, run func(ctx context.Context) error) error
 	Keys        Resolver
+	Caller      func(ctx *echo.Context) (string, error)
 	Names       func(ctx *echo.Context) (map[string]any, error)
 	PostAsset   func(ctx *echo.Context, name string, body []byte) (string, error)
 	GetAsset    func(ctx *echo.Context, assetID string) ([]byte, error)
