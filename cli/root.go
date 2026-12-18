@@ -21,6 +21,7 @@ func Root(root *cobra.Command, settings *Settings, output *Output) *cobra.Comman
 	if _, set := root.Annotations[AnnotationMCPInput]; !set {
 		root.Annotations[AnnotationMCPInput] = InputTyped
 	}
+	settings.Output = output
 	settings.Flags(root)
 	output.flags(root, true)
 	own := root.PersistentPreRunE

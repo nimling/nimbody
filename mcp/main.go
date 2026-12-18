@@ -511,7 +511,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			result, failed := tool.Run(ctx, c.Arguments, onStep)
 			s.end(failed)
-			reply(req.ID, map[string]any{"result": callResult{Content: shown(result, failed, tool.Image), StructuredContent: structuredOf(tool, result, failed, c.Arguments), IsError: failed}})
+			reply(req.ID, map[string]any{"result": callResult{Content: shown(result, tool.Image), StructuredContent: structuredOf(tool, result, failed, c.Arguments), IsError: failed}})
 		}(req, c, tool)
 	}
 	pending.Wait()

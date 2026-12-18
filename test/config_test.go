@@ -2,6 +2,7 @@ package test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/user"
@@ -389,4 +390,65 @@ func TestRootRefusesASecretFlag(t *testing.T) {
 	})
 	settings.Keys[0].Flag = ""
 	assert.NotPanics(t, func() { cli.Root(&cobra.Command{Use: "demo"}, settings, &cli.Output{}) })
+}
+
+type plannedRow struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+func TestGuardPlanPrintsTheRowsACommandPlans(t *testing.T) {
+	configHome(t)
+	run := configTree(t)
+	remove, _, err := run.root.Find([]string{"article", "delete"})
+	require.NoError(t, err)
+	var planned []string
+	run.settings.PutPlan(remove, func(cmd *cobra.Command, args []string) (any, error) {
+		planned = append(planned, args...)
+		return []plannedRow{{Kind: "article", Name: "first"}, {Kind: "asset", Name: "cover.png"}}, nil
+	})
+	err = run.execute("article", "delete", "42", "--plan")
+	assert.Equal(t, cli.ExitOK, cli.ExitCode(err))
+	assert.EqualError(t, err, "planned")
+	assert.Empty(t, run.ran, "a plan never runs the command")
+	assert.Equal(t, []string{"42"}, planned)
+	assert.True(t, strings.HasPrefix(run.stderr.String(), "plan: demo article delete 42\non config "), "the header is the one every plan prints")
+	var rows []plannedRow
+	require.NoError(t, json.Unmarshal(run.stdout.Bytes(), &rows), "rows are json where stdout is not a terminal")
+	assert.Equal(t, []plannedRow{{Kind: "article", Name: "first"}, {Kind: "asset", Name: "cover.png"}}, rows)
+
+	run.stdout.Reset()
+	run.stderr.Reset()
+	err = run.execute("article", "create", "--plan")
+	assert.Equal(t, cli.ExitOK, cli.ExitCode(err))
+	assert.True(t, strings.HasPrefix(run.stderr.String(), "plan: demo article create"))
+	assert.Empty(t, run.stdout.String(), "a command with no plan prints the header alone")
+}
+
+func TestGuardPlanRowsFollowTheOutputFlags(t *testing.T) {
+	configHome(t)
+	run := configTree(t)
+	run.settings.Output = &cli.Output{Fields: []string{"name"}, Plain: true}
+	remove, _, err := run.root.Find([]string{"article", "delete"})
+	require.NoError(t, err)
+	run.settings.PutPlan(remove, func(cmd *cobra.Command, args []string) (any, error) {
+		return []plannedRow{{Kind: "article", Name: "first"}, {Kind: "asset", Name: "cover.png"}}, nil
+	})
+	err = run.execute("article", "delete", "42", "--plan")
+	assert.Equal(t, cli.ExitOK, cli.ExitCode(err))
+	assert.Equal(t, "name\nfirst\ncover.png\n", run.stdout.String())
+}
+
+func TestGuardPlanAnswersTheErrorOfThePlan(t *testing.T) {
+	configHome(t)
+	run := configTree(t)
+	remove, _, err := run.root.Find([]string{"article", "delete"})
+	require.NoError(t, err)
+	run.settings.PutPlan(remove, func(cmd *cobra.Command, args []string) (any, error) {
+		return nil, cli.Rejected("--older is a duration", "")
+	})
+	err = run.execute("article", "delete", "42", "--plan")
+	assert.Equal(t, cli.ExitRejected, cli.ExitCode(err))
+	assert.Empty(t, run.ran)
+	assert.Empty(t, run.stdout.String())
 }
