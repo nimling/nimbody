@@ -53,11 +53,14 @@ type Loaded struct {
 	Values    []Source `json:"values"`
 }
 
+type Plan func(cmd *cobra.Command, args []string) (any, error)
+
 type Settings struct {
 	Name     string
 	Prefix   string
 	Keys     []Setting
 	Loaded   Loaded
+	Output   *Output
 	values   map[string]string
 	config   string
 	envFiles []string
@@ -65,6 +68,7 @@ type Settings struct {
 	yes      bool
 	plan     bool
 	set      *cobra.Command
+	plans    map[*cobra.Command]Plan
 }
 
 type homeFile struct {
@@ -370,6 +374,20 @@ func topLevel(cmd *cobra.Command) string {
 	return ""
 }
 
+func (s *Settings) PutPlan(cmd *cobra.Command, plan Plan) {
+	if s.plans == nil {
+		s.plans = map[*cobra.Command]Plan{}
+	}
+	s.plans[cmd] = plan
+}
+
+func (s *Settings) output() *Output {
+	if s.Output == nil {
+		return &Output{}
+	}
+	return s.Output
+}
+
 func (s *Settings) Guard(cmd *cobra.Command, args []string) error {
 	if Tooling[topLevel(cmd)] || !cmd.Runnable() {
 		return nil
@@ -381,6 +399,15 @@ func (s *Settings) Guard(cmd *cobra.Command, args []string) error {
 	plan := s.planText(cmd, args)
 	if s.plan {
 		fmt.Fprintln(cmd.ErrOrStderr(), plan)
+		if write, found := s.plans[cmd]; found {
+			rows, err := write(cmd, args)
+			if err != nil {
+				return err
+			}
+			if err := s.output().PrintValue(cmd.OutOrStdout(), rows); err != nil {
+				return err
+			}
+		}
 		return &Error{Code: ExitOK, Message: "planned"}
 	}
 	if !s.Loaded.Protected {

@@ -232,3 +232,85 @@ func TestMCPAnImageToolAnswersThePictureInline(t *testing.T) {
 	assert.Len(t, content[3], 1, "a tool that does not declare an image answers text only")
 	assert.Len(t, content[4], 1, "a path that is not there answers the text it printed")
 }
+
+type shotRow struct {
+	Step    int    `json:"step"`
+	Command string `json:"command"`
+	OK      bool   `json:"ok"`
+	Output  string `json:"output,omitempty"`
+}
+
+type shotList struct {
+	Paths []string `json:"paths"`
+}
+
+func TestMCPAnImageToolAnswersEveryPictureOfItsResult(t *testing.T) {
+	folder := t.TempDir()
+	pictures := map[string][]byte{}
+	for _, name := range []string{"one.png", "two.jpg", "three.png"} {
+		pictures[name] = []byte("\x89PNG\r\n\x1a\n" + name)
+		assert.NoError(t, os.WriteFile(folder+"/"+name, pictures[name], 0o644))
+	}
+	assert.NoError(t, os.WriteFile(folder+"/notes.txt", []byte("text"), 0o644))
+	held, err := json.Marshal(map[string]string{"path": folder + "/two.jpg"})
+	assert.NoError(t, err)
+	rows, err := json.Marshal([]shotRow{
+		{Step: 1, Command: "go /", OK: true, Output: "opened"},
+		{Step: 2, Command: "shot", OK: true, Output: folder + "/one.png"},
+		{Step: 3, Command: "shot", OK: true, Output: string(held)},
+		{Step: 4, Command: "shot", OK: true, Output: folder + "/gone.png"},
+		{Step: 5, Command: "look", OK: true, Output: folder + "/notes.txt"},
+		{Step: 6, Command: "shot", OK: true, Output: folder + "/three.png"},
+		{Step: 7, Command: "click", OK: false},
+	})
+	assert.NoError(t, err)
+	listed, err := json.Marshal(shotList{Paths: []string{folder + "/three.png", folder + "/gone.png", folder + "/one.png"}})
+	assert.NoError(t, err)
+	many := make([]string, 25)
+	for i := range many {
+		many[i] = folder + "/one.png"
+	}
+	crowded, err := json.Marshal(shotList{Paths: many})
+	assert.NoError(t, err)
+	run := func(answer string, failed bool) func(context.Context, json.RawMessage, func(respond.Step)) (string, bool) {
+		return func(context.Context, json.RawMessage, func(respond.Step)) (string, bool) { return answer, failed }
+	}
+	server := &mcp.Server{Name: "demo", Version: "1", Tools: []mcp.Tool{
+		{Name: "rows", Image: "output.path", Run: run(string(rows)+"\n", false)},
+		{Name: "rows_failed", Image: "output.path", Run: run(string(rows)+"\ndemo: step 7 failed\n", true)},
+		{Name: "listed", Image: "paths", Run: run(string(listed), false)},
+		{Name: "single_failed", Image: "path", Run: run(folder+"/one.png\n", true)},
+		{Name: "crowded", Image: "paths", Run: run(string(crowded), false)},
+	}}
+	replies := mcpSession(t, server,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rows","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rows_failed","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"listed","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"single_failed","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crowded","arguments":{}}}`,
+	)
+	results := map[float64]map[string]any{}
+	for _, reply := range replies {
+		results[reply["id"].(float64)] = reply["result"].(map[string]any)
+	}
+	shown := func(id float64) []string {
+		var data []string
+		for _, entry := range results[id]["content"].([]any)[1:] {
+			image := entry.(map[string]any)
+			assert.Equal(t, "image", image["type"])
+			data = append(data, image["mimeType"].(string)+" "+image["data"].(string))
+		}
+		return data
+	}
+	picture := func(kind, name string) string {
+		return kind + " " + base64.StdEncoding.EncodeToString(pictures[name])
+	}
+	inOrder := []string{picture("image/png", "one.png"), picture("image/jpeg", "two.jpg"), picture("image/png", "three.png")}
+	assert.Equal(t, inOrder, shown(1), "one picture per row that holds one, a path or an object with the key, in row order")
+	assert.Equal(t, inOrder, shown(2), "a failed call still shows the pictures its steps made")
+	assert.Equal(t, true, results[2]["isError"])
+	assert.Equal(t, string(rows)+"\ndemo: step 7 failed\n", results[2]["content"].([]any)[0].(map[string]any)["text"], "the text is what the call printed")
+	assert.Equal(t, []string{picture("image/png", "three.png"), picture("image/png", "one.png")}, shown(3), "a list of paths under the key, the missing one skipped")
+	assert.Equal(t, []string{picture("image/png", "one.png")}, shown(4), "a failed call that printed one path shows it")
+	assert.Len(t, shown(5), 20, "a result holds at most 20 pictures")
+}
