@@ -1002,6 +1002,62 @@ func TestStateImportSessionRefusesAGap(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
+func callerService(m *memory) *echo.Echo {
+	area := memoryGroup[areaBody](m, "area")
+	area.Refs = map[string]string{"parent_id": "area"}
+	host := state.Context{Service: "demo", Version: "v1.2.3", Keys: m, Caller: func(ctx *echo.Context) (string, error) {
+		return ctx.Request().Header.Get("X-Caller"), nil
+	}}
+	e := echo.New()
+	mcp.Route(e.Group("/api"), state.Register(host, nil, area)...)
+	return e
+}
+
+func callAs(e *echo.Echo, caller, method, target, contentType string, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, bytes.NewReader(body))
+	req.Header.Set("X-Caller", caller)
+	if contentType != "" {
+		req.Header.Set(echo.HeaderContentType, contentType)
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestStateImportSessionAnswersOnlyItsOpener(t *testing.T) {
+	m := newMemory("b")
+	e := callerService(m)
+	rec := callAs(e, "ada", http.MethodPost, "/api/state/import/session", echo.MIMEApplicationJSON, []byte(`{}`))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var started struct {
+		Data state.Session `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &started))
+	path := "/api/state/import/session/" + started.Data.ID
+	unknown := "/api/state/import/session/00000000000000000000000000000000"
+
+	for _, at := range []string{path, unknown} {
+		rec = callAs(e, "bob", http.MethodPut, at+"/part/1", state.MIMENDJSON, []byte(areaFile))
+		assert.Equal(t, http.StatusNotFound, rec.Code, "another caller's part answers as an unknown session does")
+		rec = callAs(e, "bob", http.MethodPost, at+"/commit", echo.MIMEApplicationJSON, []byte(`{}`))
+		assert.Equal(t, http.StatusNotFound, rec.Code, "another caller's commit answers as an unknown session does")
+		rec = callAs(e, "bob", http.MethodDelete, at, "", nil)
+		assert.Equal(t, http.StatusNotFound, rec.Code, "another caller's drop answers as an unknown session does")
+	}
+
+	rec = callAs(e, "ada", http.MethodPut, path+"/part/1", state.MIMENDJSON, []byte(areaFile))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = callAs(e, "ada", http.MethodPost, path+"/commit", echo.MIMEApplicationJSON, []byte(`{}`))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 4, m.count("area"), "the opener's commit imports the parts the others could not touch")
+
+	rec = callAs(e, "ada", http.MethodPost, "/api/state/import/session", echo.MIMEApplicationJSON, []byte(`{}`))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &started))
+	rec = callAs(e, "ada", http.MethodDelete, "/api/state/import/session/"+started.Data.ID, "", nil)
+	assert.Equal(t, http.StatusOK, rec.Code, "the opener drops its own session")
+}
+
 func TestStateCommandStagesALargeFile(t *testing.T) {
 	m := newMemory("b")
 	e := areaService(m)

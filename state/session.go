@@ -34,6 +34,7 @@ type Part struct {
 }
 
 type staged struct {
+	opener  string
 	parts   map[int][]byte
 	bytes   int
 	expires time.Time
@@ -44,12 +45,27 @@ type sessions struct {
 	items map[string]*staged
 }
 
-func (s *sessions) get(id string) (*staged, error) {
+func (s *service) caller(ctx *echo.Context) (string, error) {
+	if s.host.Caller == nil {
+		return "", nil
+	}
+	return s.host.Caller(ctx)
+}
+
+func (s *service) session(ctx *echo.Context, id string) (*staged, error) {
+	caller, err := s.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.sessions.get(id, caller)
+}
+
+func (s *sessions) get(id, caller string) (*staged, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.purge()
 	item, ok := s.items[id]
-	if !ok {
+	if !ok || item.opener != caller {
 		return nil, echo.NewHTTPError(http.StatusNotFound, "no import session "+id)
 	}
 	return item, nil
@@ -89,7 +105,11 @@ func (s *service) openImportSession(ctx *echo.Context, in struct{}) (Session, er
 		return Session{}, err
 	}
 	id := hex.EncodeToString(raw)
-	item := &staged{parts: map[int][]byte{}, expires: time.Now().Add(SessionLifetime)}
+	opener, err := s.caller(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	item := &staged{parts: map[int][]byte{}, opener: opener, expires: time.Now().Add(SessionLifetime)}
 	s.sessions.mu.Lock()
 	defer s.sessions.mu.Unlock()
 	s.sessions.purge()
@@ -98,7 +118,7 @@ func (s *service) openImportSession(ctx *echo.Context, in struct{}) (Session, er
 }
 
 func (s *service) putImportSessionPart(ctx *echo.Context, in partInput) (Part, error) {
-	item, err := s.sessions.get(in.ID)
+	item, err := s.session(ctx, in.ID)
 	if err != nil {
 		return Part{}, err
 	}
@@ -133,7 +153,7 @@ func (s *service) putImportSessionPart(ctx *echo.Context, in partInput) (Part, e
 }
 
 func (s *service) commitImportSession(ctx *echo.Context, in commitInput) (ImportResponse, error) {
-	item, err := s.sessions.get(in.ID)
+	item, err := s.session(ctx, in.ID)
 	if err != nil {
 		return ImportResponse{}, err
 	}
@@ -171,7 +191,7 @@ func (s *service) commitImportSession(ctx *echo.Context, in commitInput) (Import
 }
 
 func (s *service) deleteImportSession(ctx *echo.Context, in sessionInput) (Session, error) {
-	item, err := s.sessions.get(in.ID)
+	item, err := s.session(ctx, in.ID)
 	if err != nil {
 		return Session{}, err
 	}
